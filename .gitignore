@@ -1,0 +1,9 @@
+.env
+__pycache__/
+.pytest_cache/
+data/chunks.jsonl
+eval_results/*.json
+eval_results/report.md
+.venv/
+*.egg-info/
+.ruff_cache/
