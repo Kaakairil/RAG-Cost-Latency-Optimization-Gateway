@@ -54,10 +54,11 @@ class OllamaClient:
             },
         }
         try:
-            response = httpx.Client(timeout=120.0).post(
-                f"{settings.ollama_url}/api/chat",
-                json=payload,
-            )
+            with httpx.Client(timeout=120.0) as client:
+                response = client.post(
+                    f"{settings.ollama_url}/api/chat",
+                    json=payload,
+                )
         except httpx.HTTPError as exc:
             raise LLMError(f"ollama /api/chat request failed: {exc}") from exc
         if response.status_code != 200:
