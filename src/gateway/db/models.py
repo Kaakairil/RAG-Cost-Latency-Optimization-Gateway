@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from pgvector.sqlalchemy import Vector
+from pgvector.sqlalchemy import Vector as PGVector
 from sqlalchemy import (
     Boolean,
     ForeignKey,
@@ -82,7 +82,7 @@ class Vector(Base):
     metadata_: Mapped[dict] = mapped_column(
         "metadata", JSONB, nullable=False, server_default=text("'{}'")
     )
-    embedding = mapped_column(Vector(384), nullable=False)
+    embedding = mapped_column(PGVector(384), nullable=False)
     entry_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("cache_entries.id", ondelete="CASCADE"), nullable=True
     )
