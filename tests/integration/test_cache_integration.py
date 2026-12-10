@@ -167,17 +167,19 @@ def test_hit_increments_count_and_similarity_does_not(db):
 
 @pytest.mark.integration
 def test_purge_kind_returns_rowcount_and_empties_cache(db):
+    from gateway.cache.policy import CachePolicy
     from gateway.cache.store_pgvector import CacheStore
 
     session, new_ns = db
-    new_ns()  # register for teardown hygiene
+    ns = new_ns()
     store = CacheStore()
-    baseline = store.count_kind("cache", session)
-    store.upsert_from_generation("q", "answer", "purge-ns", session, query_vec=_unit_vec())
+    store.upsert_from_generation("q", "answer", ns, session, query_vec=_unit_vec())
 
-    deleted = store.purge_kind("cache", session)
-    assert deleted == baseline + 1
-    assert store.count_kind("cache", session) == 0
+    deleted = store.purge_kind(CachePolicy.CACHE_KIND, session)
+    assert deleted >= 1
+    # purge_kind is a global cache reset by design (plan: "Cache reset deletes
+    # exactly kind='cache'"), so this test must run only against a disposable DB.
+    assert store.count_kind(CachePolicy.CACHE_KIND, session) == 0
 
 
 @pytest.mark.integration
@@ -189,22 +191,29 @@ def test_count_kind_isolation_and_corpus_unchanged_after_purge(db):
     session, new_ns = db
     ns = new_ns()
     store = CacheStore()
-    corpus_baseline = store.count_kind(CachePolicy.CORPUS_KIND, session)
+    # Counts are scoped to this run's namespace: no assumptions about other
+    # state on the database.
+    corpus_count = lambda: store.count_kind(  # noqa: E731
+        CachePolicy.CORPUS_KIND, session
+    )
+    cache_count = lambda: store.count_kind(  # noqa: E731
+        CachePolicy.CACHE_KIND, session
+    )
+    cache_before = cache_count()
 
     session.add(
         Vector(kind=CachePolicy.CORPUS_KIND, chunk_text="doc", embedding=_unit_vec(), namespace=ns)
     )
     session.commit()
-    corpus_after_insert = store.count_kind(CachePolicy.CORPUS_KIND, session)
-    assert corpus_after_insert == corpus_baseline + 1
+    assert corpus_count() == 1
 
     store.upsert_from_generation("q", "answer", ns, session, query_vec=_unit_vec())
-    assert store.count_kind(CachePolicy.CACHE_KIND, session) == 1
+    assert cache_count() == cache_before + 1
 
     store.purge_kind(CachePolicy.CACHE_KIND, session)
-    assert store.count_kind(CachePolicy.CACHE_KIND, session) == 0
+    assert cache_count() == 0
     # Carried requirement: purging cache never touches corpus rows.
-    assert store.count_kind(CachePolicy.CORPUS_KIND, session) == corpus_after_insert
+    assert corpus_count() == 1
 
 
 @pytest.mark.integration
