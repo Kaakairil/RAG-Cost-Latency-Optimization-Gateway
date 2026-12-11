@@ -13,3 +13,10 @@ def test_unknown_model_zero():
     from gateway.observability import compute_cost
 
     assert compute_cost("nope", 5, 5) == 0.0
+
+
+def test_larger_qwen_costs_more():
+    """Guards the vendor price direction: 8B must not undercut 4B."""
+    from gateway.observability import compute_cost
+
+    assert compute_cost("qwen3:8b", 1000, 1000) > compute_cost("qwen3:4b", 1000, 1000)
