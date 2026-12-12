@@ -63,5 +63,10 @@ def test_models_metadata_tables_and_types(monkeypatch):
     monkeypatch.setenv("SUPABASE_DB_URL", "postgresql+psycopg://u:p@h:6543/db?sslmode=require")
     from gateway.db import models
 
-    assert set(models.Base.metadata.tables) == {"requests", "cache_entries", "vectors"}
+    assert set(models.Base.metadata.tables) == {
+        "requests",
+        "cache_entries",
+        "vectors",
+        "eval_runs",
+    }
     assert models.Vector.__table__.c.embedding.type.dim == 384
