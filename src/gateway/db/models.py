@@ -21,6 +21,39 @@ class Base(DeclarativeBase):
     pass
 
 
+class EvalRun(Base):
+    __tablename__ = "eval_runs"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    run_name: Mapped[str] = mapped_column(Text, nullable=False)
+    model_strategy: Mapped[str] = mapped_column(Text, nullable=False)
+    total_queries: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    total_input_tokens: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0")
+    )
+    total_output_tokens: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0")
+    )
+    total_cost_usd: Mapped[float] = mapped_column(
+        Numeric(10, 4), nullable=False, server_default=text("0")
+    )
+    avg_latency_ms: Mapped[float] = mapped_column(
+        Numeric(8, 2), nullable=False, server_default=text("0")
+    )
+    router_decisions: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    fallback_applied_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+
 class Request(Base):
     __tablename__ = "requests"
 
