@@ -1,0 +1,166 @@
+"""Unit tests for POST /ask request flow (Task 10).
+
+No DB, no Ollama. Pins the optimized path: routing to small vs large,
+fallback regeneration on low confidence, and the cache-hit short-circuit
+returning the cached answer at zero cost.
+
+The route module imports `gateway.config.settings`, which fail-fasts
+without SUPABASE_DB_URL, so every test sets it (or a fake) before the
+module-level import happens.
+"""
+
+
+def _import(monkeypatch):
+    monkeypatch.setenv("SUPABASE_DB_URL", "postgresql://u:p@h:5432/db")
+    from gateway.api.routes_ask import ask
+    from gateway.llm.base import LLMOutput
+    from gateway.llm.mock_client import MockClient
+
+    return ask, LLMOutput, MockClient
+
+
+def _fake_cache(misses=0):
+    """Cache store whose first `misses` lookups miss, then always hits."""
+
+    class FakeStore:
+        def __init__(self):
+            self.pending = 0
+            self.hits = 0
+            self.entry_obj = object()
+            self.score = 0.9
+
+        def similarity(self, query_vec, ns, db, thresh=None):
+            hit = self.find_similarity(query_vec, ns, db, thresh)
+            return hit[0] if hit else None
+
+        def find_similarity(self, query_vec, ns, db, thresh=None):
+            self.pending += 1
+            if self.pending <= misses:
+                return None
+            self.hits += 1
+            return self.entry_obj, self.score
+
+        def upsert_from_generation(self, query, answer, ns, db, query_vec=None, ttl_seconds=None):
+            return self.entry_obj
+
+    return FakeStore()
+
+
+def _fake_db():
+    """Minimal stand-in for a SQLAlchemy Session: logger only builds + adds
+    a Request row, never flushes/commits."""
+
+    class FakeDB:
+        def __init__(self):
+            self.added = []
+            self.committed = 0
+
+        def add(self, row):
+            self.added.append(row)
+
+        def commit(self):
+            self.committed += 1
+
+    return FakeDB()
+
+
+def test_simple_query_routes_small(monkeypatch):
+    ask, LLMOutput, MockClient = _import(monkeypatch)
+    db = _fake_db()
+    store = _fake_cache(misses=1)
+    calls = []
+
+    class RecordingClient:
+        def generate(self, prompt, context, model, temperature=0.0, seed=42, top_p=0.9, top_k=40):
+            calls.append((prompt, context, model))
+            return LLMOutput(text="setup the api key", input_tokens=12, output_tokens=9)
+
+    import gateway.api.routes_ask as routes
+
+    monkeypatch.setattr(routes, "CacheStore", lambda policy=None: store)
+    monkeypatch.setattr(routes, "retrieve", lambda qv, db, k=5, ns="default": (["chunk"], 0.9))
+    monkeypatch.setattr(routes, "embed", lambda text: [0.0] * 384)
+
+    result = ask("how do I set up the api key", RecordingClient(), db)
+
+    assert result["meta"]["route"] == "small"
+    assert result["meta"]["model"] == routes.settings.llm_small_model
+    assert result["meta"]["fallback"] is False
+    assert result["meta"]["cache_hit"] is False
+    assert calls[0][2] == routes.settings.llm_small_model
+    assert len(db.added) == 1  # one Request row logged
+
+
+def test_low_confidence_falls_back_to_large(monkeypatch):
+    ask, LLMOutput, MockClient = _import(monkeypatch)
+    db = _fake_db()
+    store = _fake_cache(misses=1)
+    responses = [
+        LLMOutput(text="not sure", input_tokens=5, output_tokens=2),
+        LLMOutput(text="the latency comes from slow retrieval", input_tokens=7, output_tokens=11),
+    ]
+    calls = []
+
+    class RecordingClient:
+        def generate(self, prompt, context, model, temperature=0.0, seed=42, top_p=0.9, top_k=40):
+            calls.append(model)
+            return responses.pop(0)
+
+    import gateway.api.routes_ask as routes
+
+    monkeypatch.setattr(routes, "CacheStore", lambda policy=None: store)
+    monkeypatch.setattr(routes, "retrieve", lambda qv, db, k=5, ns="default": (["chunk"], 0.8))
+    monkeypatch.setattr(routes, "embed", lambda text: [0.0] * 384)
+
+    result = ask("what makes latency high", RecordingClient(), db)
+
+    assert result["meta"]["fallback"] is True
+    assert result["meta"]["model"] == routes.settings.llm_large_model
+    assert len(calls) == 2
+    assert calls[1] == routes.settings.llm_large_model
+
+
+def test_cache_hit_returns_cached_answer_zero_cost(monkeypatch):
+    ask, LLMOutput, MockClient = _import(monkeypatch)
+    db = _fake_db()
+
+    class FakeEntry:
+        query = "install steps"
+        answer = "already cached"
+
+    class FakeStore:
+        def similarity(self, query_vec, ns, db, thresh=None):
+            hit = self.find_similarity(query_vec, ns, db, thresh)
+            return hit[0] if hit else None
+
+        def find_similarity(self, query_vec, ns, db, thresh=None):
+            return FakeEntry(), 0.97
+
+        def hit(self, entry, db):
+            pass
+
+    store = FakeStore()
+
+    import gateway.api.routes_ask as routes
+
+    monkeypatch.setattr(routes, "CacheStore", lambda policy=None: store)
+    monkeypatch.setattr(routes, "retrieve", lambda qv, db, k=5, ns="default": ([], 0.0))
+    monkeypatch.setattr(routes, "embed", lambda text: [0.0] * 384)
+
+    result = ask("install steps", MockClient(), db)
+
+    assert result["meta"]["cache_hit"] is True
+    assert result["meta"]["cost_usd"] == 0.0
+    assert result["answer"] == "already cached"
+    assert set(result["meta"].keys()) == {
+        "request_id",
+        "route",
+        "model",
+        "cache_hit",
+        "cache_similarity",
+        "fallback",
+        "cost_usd",
+        "latency_ms",
+        "retrieval_ms",
+        "generation_ms",
+    }
