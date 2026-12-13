@@ -112,6 +112,14 @@ class CacheStore:
         db.commit()
         return result.rowcount
 
+    def purge_namespace(self, kind: str, ns: str, db: Session) -> int:
+        """Delete `vectors` rows of `kind` scoped to `ns`; return deleted count."""
+        result = db.execute(
+            delete(Vector).where(Vector.kind == kind, Vector.namespace == ns)
+        )
+        db.commit()
+        return result.rowcount
+
     def count_kind(self, kind: str, db: Session) -> int:
         """Count `vectors` rows of `kind`."""
         count = db.execute(
