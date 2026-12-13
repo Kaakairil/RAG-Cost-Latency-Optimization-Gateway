@@ -36,6 +36,22 @@ class CacheStore:
         overrides it. The threshold gate is applied in Python, after SQL
         returns the single best non-expired candidate (R1 SQL).
         """
+        hit = self.find_similarity(query_vec, ns, db, thresh)
+        return hit[0] if hit else None
+
+    def find_similarity(
+        self,
+        query_vec: list[float],
+        ns: str,
+        db: Session,
+        thresh: float | None = None,
+    ) -> tuple[CacheEntry, float] | None:
+        """Like ``similarity`` but also returns the winning cosine similarity.
+
+        The score is what the request flow reports as ``cache_similarity``;
+        ``similarity`` discards it, so the route calls this on the cache-hit
+        path and ``similarity`` elsewhere.
+        """
         distance = Vector.embedding.cosine_distance(query_vec)
         stmt = (
             select(CacheEntry, (1 - distance).label("similarity"))
@@ -50,7 +66,7 @@ class CacheStore:
         entry, score = row
         if not self.policy.accepts(score, thresh):
             return None
-        return entry
+        return entry, float(score)
 
     def upsert_from_generation(
         self,
