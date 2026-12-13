@@ -15,10 +15,16 @@ from __future__ import annotations
 import time
 import uuid
 
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
 from gateway.cache.embedder import embed
 from gateway.cache.store_pgvector import CacheStore
 from gateway.config import settings
+from gateway.db.session import get_db
 from gateway.llm.base import LLMError
+from gateway.llm.ollama_client import OllamaClient
 from gateway.observability.cost import compute_cost
 from gateway.observability.logger import log_request
 from gateway.rag.generator import INSTRUCTION
@@ -27,6 +33,26 @@ from gateway.router.fallback import should_fallback
 from gateway.router.heuristic import decide
 
 _DEFAULT_NS = "default"
+
+router = APIRouter()
+
+
+class AskRequest(BaseModel):
+    query: str
+    namespace: str | None = None
+    user_id: str | None = None
+
+
+@router.post("/ask")
+def post_ask(body: AskRequest, db: Session = Depends(get_db)) -> dict:
+    """FastAPI binding for `ask` (PRD §13.9): deserialize, call, serialize."""
+    return ask(
+        body.query,
+        OllamaClient(),
+        db,
+        namespace=body.namespace,
+        user_id=body.user_id,
+    )
 
 
 def ask(query: str, llm, db, *, namespace: str | None = None, user_id: str | None = None) -> dict:
