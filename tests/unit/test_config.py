@@ -1,9 +1,13 @@
 def test_defaults_when_env_partial(monkeypatch):
     monkeypatch.setenv("SUPABASE_DB_URL", "postgresql+psycopg://u:p@h:6543/db?sslmode=require")
     monkeypatch.delenv("OLLAMA_URL", raising=False)
-    from gateway.config import settings
-    assert settings.llm_small_model == "qwen3:4b"
-    assert settings.cache_sim_threshold == 0.92
+    from gateway.config import Settings
+
+    # _env_file=None so the machine-local .env (model tags, etc.) can't leak
+    # into the default-fallback assertions.
+    s = Settings(_env_file=None)
+    assert s.llm_small_model == "qwen3:4b"
+    assert s.cache_sim_threshold == 0.92
 
 def test_invalid_threshold_fails(monkeypatch):
     monkeypatch.setenv("SUPABASE_DB_URL", "x")
