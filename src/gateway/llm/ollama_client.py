@@ -54,7 +54,7 @@ class OllamaClient:
             },
         }
         try:
-            with httpx.Client(timeout=120.0) as client:
+            with httpx.Client(timeout=240.0) as client:
                 response = client.post(
                     f"{settings.ollama_url}/api/chat",
                     json=payload,
