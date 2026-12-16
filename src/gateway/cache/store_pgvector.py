@@ -61,6 +61,7 @@ class CacheStore:
             .limit(1)
         )
         row = db.execute(stmt).first()
+        db.rollback()  # no open read txn survives into the long generate below
         if row is None:
             return None
         entry, score = row
