@@ -46,6 +46,10 @@ class FakeSession:
         self.statements.append(stmt)
         return self.result
 
+    def rollback(self):
+        """Mirror sqlalchemy.orm.Session: close the current read txn."""
+        pass
+
     def add(self, obj):
         # Mimic flush(): assign a PK so entry/vector linking is observable.
         if hasattr(obj, "id") and obj.id is None:
