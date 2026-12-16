@@ -25,7 +25,7 @@ def _httpx_post(payload: dict) -> dict:
         response = httpx.post(
             f"{settings.ollama_url}/api/embed",
             json=payload,
-            timeout=120.0,
+            timeout=240.0,
         )
     except httpx.HTTPError as exc:
         raise EmbedError(f"ollama /api/embed request failed: {exc}") from exc
