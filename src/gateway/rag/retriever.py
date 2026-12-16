@@ -28,6 +28,11 @@ def retrieve(
         .limit(k)
     )
     rows = db.execute(stmt).all()
+    # Read-only pitfall: leave no open SELECT transaction behind — the caller
+    # (routes_ask / eval baseline) blocks on a long local-LLM generate next,
+    # and an unclosed read txn keeps the pooled connection busy until it is
+    # dropped by Supabase's idle timeout.
+    db.rollback()
     if not rows:
         return [], 0.0
     return [text for text, _ in rows], float(rows[0][1])
