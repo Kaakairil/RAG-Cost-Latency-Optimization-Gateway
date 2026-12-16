@@ -26,10 +26,15 @@ class FakeSession:
     def __init__(self, rows):
         self.result = FakeResult(rows)
         self.statements = []
+        self.rollback_calls = 0
 
     def execute(self, stmt):
         self.statements.append(stmt)
         return self.result
+
+    def rollback(self):
+        """Mirror sqlalchemy.orm.Session: close the current read txn."""
+        self.rollback_calls += 1
 
 
 class FakeLLM:
@@ -95,6 +100,7 @@ def test_generate_grounds_prompt_in_context():
 
 
 def test_pipeline_uses_large_model_by_default():
+    from gateway.config import settings
     from gateway.rag.pipeline import ask
 
     db = FakeSession([("chunk one", 0.9)])
@@ -103,10 +109,10 @@ def test_pipeline_uses_large_model_by_default():
     result = ask("question?", llm, db, query_vec=[0.1, 0.2])
 
     assert result.answer == "grounded"
-    assert result.model == "qwen3:8b"
+    assert result.model == settings.llm_large_model
     assert result.chunks == ["chunk one"]
     assert result.top_score == pytest.approx(0.9)
-    assert llm.calls[0]["model"] == "qwen3:8b"
+    assert llm.calls[0]["model"] == settings.llm_large_model
     assert "chunk one" in llm.calls[0]["context"]
 
 
