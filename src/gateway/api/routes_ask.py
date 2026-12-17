@@ -185,6 +185,8 @@ def ask(query: str, llm, db, *, namespace: str | None = None, user_id: str | Non
             "latency_ms": latency_ms,
             "retrieval_ms": retrieval_ms,
             "generation_ms": generation_ms,
+            "input_tokens": out.input_tokens,
+            "output_tokens": out.output_tokens,
         },
     }
 
