@@ -64,7 +64,12 @@ def _percentile(values: list[float], q: float) -> float:
     return s[lo] + (s[hi] - s[lo]) * (idx - lo)
 
 
-def _run(rows, label: str, llm, subset: int | None) -> dict:
+def _run(rows, label: str, llm, subset: int | None, done: dict) -> dict:
+    """Run remaining queries; `done` maps id -> row result (resume checkpoint).
+
+    Returns the merged result. Judge (batch, large model) only evaluates newly
+    generated answers; resumes keep their stored scores when present.
+    """
     ns = settings.eval_namespace
     store = CacheStore()
     db = SessionLocal()
@@ -73,18 +78,18 @@ def _run(rows, label: str, llm, subset: int | None) -> dict:
     finally:
         db.close()
 
-    samples = rows[:subset] if subset else rows
-    latencies: list[float] = []
-    costs: list[float] = []
-    route_counts: dict[str, int] = {}
-    answers: list[str] = []
-    takeaways = []
-    fallbacks = 0
-    failures = 0
-    input_tok = 0
-    output_tok = 0
+    todo = [r for r in rows if r["id"] not in done]
+    if subset:
+        # Resume never re-runs; subset caps the *total* completed ids.
+        room = subset - len(done)
+        if room <= 0:
+            done = {k: v for k, v in list(done.items())[:subset]}
+            todo = []
+        else:
+            todo = todo[:room]
+    n = len(done) + len(todo)
 
-    for row in samples:
+    for row in todo:
         t0 = time.perf_counter()
         db = SessionLocal()  # fresh session per query: a rolled-back connection
         # (120s idle drop, pool stall, ...) must not poison later queries.
@@ -95,8 +100,8 @@ def _run(rows, label: str, llm, subset: int | None) -> dict:
                 price = compute_cost(res.model, res.output.input_tokens, res.output.output_tokens)
                 route = "large"
                 fell_back = False
-                input_tok += res.output.input_tokens
-                output_tok += res.output.output_tokens
+                input_tokens = res.output.input_tokens
+                output_tokens = res.output.output_tokens
             else:
                 out = routes_ask(row["query"], llm, db, namespace=ns, user_id="eval")
                 answer = out["answer"]
@@ -104,47 +109,99 @@ def _run(rows, label: str, llm, subset: int | None) -> dict:
                 price = meta["cost_usd"]
                 route = meta["route"]
                 fell_back = meta["fallback"]
+                input_tokens = meta.get("input_tokens", 0)
+                output_tokens = meta.get("output_tokens", 0)
+            failures = 0
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
         except Exception as exc:
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             print(f"  {row['id']}: FAILED in {elapsed_ms/1000:.1f}s: {exc!r}")
-            failures += 1
+            failures = 1
             answer = "<no answer>"
             price = 0.0
             route = "failed"
             fell_back = False
+            input_tokens = 0
+            output_tokens = 0
         finally:
             db.close()
 
-        latencies.append(FAILED_LATENCY_MS if route == "failed" else elapsed_ms)
-        costs.append(price)
-        fallbacks += 1 if fell_back else 0
-        route_counts[route] = route_counts.get(route, 0) + 1
-        answers.append(answer)
-        takeaways.append((row["query"], row["reference_answer"]))
+        done[row["id"]] = {
+            "query": row["query"],
+            "reference_answer": row["reference_answer"],
+            "answer": answer,
+            "route": route,
+            "latency_ms": FAILED_LATENCY_MS if route == "failed" else elapsed_ms,
+            "cost_usd": price,
+            "fallback": fell_back,
+            "failed": route == "failed",
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+        }
+        _write_checkpoint(label, done)
+        print(f"  {row['id']}: {route:6s} {elapsed_ms/1000:6.1f}s ({len(done)}/{n})")
 
-    # Judge in batch, one LLM load for the whole run, so model-load for the
-    # judge (always the large model) does not thrash against the query models
-    # on every row. Judge is a measurement instrument — excluded from p95.
-    t_j = time.perf_counter()
-    qualities = [s for s, _ in (judge_answer(q, r, a, llm) for (q, r), a in zip(takeaways, answers)) if s is not None]
-    print(f"  judged {len(answers)} in {time.perf_counter()-t_j:.1f}s")
+    # Judge only this run's new answers, in batch (one LLM load). Judges are
+    # scored with the stored large model and excluded from latency percentiles.
+    new_ids = [row["id"] for row in todo]
+    if new_ids:
+        t_j = time.perf_counter()
+        for rid in new_ids:
+            res = done[rid]
+            if res.get("score") is None:
+                score, _raw = judge_answer(res["query"], res["reference_answer"], res["answer"], llm)
+                res["score"] = score
+        _write_checkpoint(label, done)
+        print(f"  judged {len(new_ids)} in {time.perf_counter()-t_j:.1f}s")
 
-    n = len(samples)
+    return _merge_result(label, done, n)
+
+
+def _checkpoint_path(label: str) -> Path:
+    return RESULTS_DIR / f"{label}.json.part"
+
+
+def _write_checkpoint(label: str, done: dict) -> None:
+    """Persist per-query results so a killed run resumes from here, not 0.
+
+    Cheap atomicity: write then rename. Small file, one write per query.
+    """
+    text = json.dumps(done, ensure_ascii=False, indent=0) + "\n"
+    tmp = _checkpoint_path(label).with_suffix(".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(_checkpoint_path(label))
+
+
+def _load_checkpoint(label: str) -> dict:
+    p = _checkpoint_path(label)
+    if not p.exists():
+        return {}
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+def _merge_result(label: str, done: dict, n: int) -> dict:
+    rows = list(done.values())
+    latencies = [r["latency_ms"] for r in rows]
+    scores = [r["score"] for r in rows if r.get("score") is not None]
+    route_counts: dict[str, int] = {}
+    for r in rows:
+        route_counts[r["route"]] = route_counts.get(r["route"], 0) + 1
+    fallbacks = sum(1 for r in rows if r["fallback"])
+    failures = sum(1 for r in rows if r["failed"])
     return {
         "label": label,
         "n": n,
-        "cost": sum(costs),
+        "cost": sum(r["cost_usd"] for r in rows),
         "p50": _percentile(latencies, 0.50),
         "p95": _percentile(latencies, 0.95),
-        "mean_quality": (sum(qualities) / len(qualities)) if qualities else 0.0,
+        "mean_quality": (sum(scores) / len(scores)) if scores else 0.0,
         "cache_hit_rate": route_counts.get("cache", 0) / n if n else 0.0,
         "fallback_rate": fallbacks / n if n else 0.0,
         "failures": failures,
         "route_counts": route_counts,
-        "judge_snapshot": {"n_scored": len(qualities), "n_failed": n - len(qualities)},
-        "input_tokens": input_tok,
-        "output_tokens": output_tok,
+        "judge_snapshot": {"n_scored": len(scores), "n_failed": n - len(scores)},
+        "input_tokens": sum(r.get("input_tokens", 0) for r in rows),
+        "output_tokens": sum(r.get("output_tokens", 0) for r in rows),
     }
 
 
@@ -185,12 +242,25 @@ def main() -> None:
     rows = [json.loads(line) for line in GOLDEN_FILE.open(encoding="utf-8")]
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
-    n = len(rows[: args.subset] if args.subset else rows)
-    print(f"[{args.label}] {n} queries, ns={settings.eval_namespace}")
+    done = _load_checkpoint(args.label)
+    print(
+        f"[{args.label}] {len(rows)} queries, resumed {len(done)} "
+        f"from {_checkpoint_path(args.label).name}, ns={settings.eval_namespace}"
+    )
 
     llm = OllamaClient()
-    result = _run(rows, args.label, llm, args.subset)
+    result = _run(rows, args.label, llm, args.subset, done)
 
+    completed = sum(
+        1
+        for r in rows
+        if r["id"] in done and done[r["id"]].get("score") is not None
+    )
+    if completed < (len(rows[: args.subset]) if args.subset else len(rows)):
+        print(f"incomplete ({completed} judged), checkpoint kept — resume later")
+        return
+
+    _write_checkpoint(args.label, done)
     (RESULTS_DIR / f"{args.label}.json").write_text(
         json.dumps(result, indent=2) + "\n", encoding="utf-8"
     )
@@ -199,6 +269,7 @@ def main() -> None:
         _record_run(args.label, result, db)
     finally:
         db.close()
+    _checkpoint_path(args.label).unlink(missing_ok=True)
     _maybe_render_report()
     print(f"wrote {RESULTS_DIR / (args.label + '.json')}")
 
