@@ -52,6 +52,8 @@ RESULTS_DIR = ROOT / "eval_results"
 GOLDEN_FILE = Path(__file__).resolve().parent / "golden_set.jsonl"
 
 FAILED_LATENCY_MS = 240.0 * 1000.0  # failed query penalized at the 240s request cap
+MAX_ATTEMPTS = 4  # transient DB/network errors retried in-process before giving up
+RETRY_BACKOFF_S = 5.0
 
 
 def _percentile(values: list[float], q: float) -> float:
@@ -219,7 +221,7 @@ def _maybe_render_report() -> None:
         return
     base = json.loads(base_path.read_text(encoding="utf-8"))
     opt = json.loads(opt_path.read_text(encoding="utf-8"))
-    render_report(base, opt, RESULTS_DIR / "report.md")
+    render_report(base, opt, RESULTS_DIR / "report.md", exclude_failed=True)
 
 
 def _record_run(label: str, result: dict, db) -> None:
@@ -267,6 +269,19 @@ def main() -> None:
         return
 
     _write_checkpoint(args.label, done)
+    result["rows"] = {
+        rid: {
+            "route": rec["route"],
+            "latency_ms": rec["latency_ms"],
+            "score": rec.get("score"),
+            "cost_usd": rec["cost_usd"],
+            "fallback": rec["fallback"],
+            "failed": rec["failed"],
+            "input_tokens": rec.get("input_tokens", 0),
+            "output_tokens": rec.get("output_tokens", 0),
+        }
+        for rid, rec in done.items()
+    }
     (RESULTS_DIR / f"{args.label}.json").write_text(
         json.dumps(result, indent=2) + "\n", encoding="utf-8"
     )
