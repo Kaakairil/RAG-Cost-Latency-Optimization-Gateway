@@ -22,7 +22,10 @@ Per-query latency excludes the judge call: the judge is a measurement
 instrument, not part of the product path (plan: judge excluded from p95).
 
 Writes `eval_results/{label}.json` and an `eval_runs` row. 240s per request
-is enforced by the LLM client's own httpx timeout.
+is enforced by the LLM client's own httpx timeout. A checkpoint
+(`eval_results/{label}.json.part`) is written after every query; a re-run
+resumes from it AND re-attempts rows that failed (transient DB/network
+errors), so the run converges to `n` completed under normal operation.
 """
 
 from __future__ import annotations
@@ -78,16 +81,19 @@ def _run(rows, label: str, llm, subset: int | None, done: dict) -> dict:
     finally:
         db.close()
 
-    todo = [r for r in rows if r["id"] not in done]
+    todo = [
+        r for r in rows
+        if r["id"] not in done or done[r["id"]].get("failed")
+    ]
     if subset:
-        # Resume never re-runs; subset caps the *total* completed ids.
+        # Subset caps the *total* completed ids; failed rows are re-attempted.
         room = subset - len(done)
         if room <= 0:
             done = {k: v for k, v in list(done.items())[:subset]}
             todo = []
         else:
             todo = todo[:room]
-    n = len(done) + len(todo)
+    n = len(set(done) | {r["id"] for r in todo})
 
     for row in todo:
         t0 = time.perf_counter()
