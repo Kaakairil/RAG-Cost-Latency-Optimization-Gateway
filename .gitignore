@@ -4,6 +4,7 @@ __pycache__/
 data/chunks.jsonl
 eval_results/*.json
 eval_results/report.md
+eval_results/*.part
 .venv/
 *.egg-info/
 .ruff_cache/
