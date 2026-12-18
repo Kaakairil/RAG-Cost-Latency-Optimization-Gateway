@@ -73,7 +73,11 @@ def test_simple_query_routes_small(monkeypatch):
     class RecordingClient:
         def generate(self, prompt, context, model, temperature=0.0, seed=42, top_p=0.9, top_k=40):
             calls.append((prompt, context, model))
-            return LLMOutput(text="setup the api key", input_tokens=12, output_tokens=9)
+            return LLMOutput(
+                text="You configure the API key in the .env file.",
+                input_tokens=12,
+                output_tokens=9,
+            )
 
     import gateway.api.routes_ask as routes
 
@@ -164,3 +168,34 @@ def test_cache_hit_returns_cached_answer_zero_cost(monkeypatch):
         "retrieval_ms",
         "generation_ms",
     }
+
+
+def test_embed_failure_logs_request_and_reraises(monkeypatch):
+    """Update policy: embed failures are a 503 path (plan: "Ollama down at
+    runtime -> /ask returns 503, request still logged"). The embed call runs
+    before the cache lookup, so the failure must still log a Request row and
+    re-raise — the app-level handler turns it into 503."""
+    from gateway.cache.embedder import EmbedError
+
+    ask, LLMOutput, MockClient = _import(monkeypatch)
+    db = _fake_db()
+
+    import gateway.api.routes_ask as routes
+
+    monkeypatch.setattr(routes, "CacheStore", lambda policy=None: _fake_cache(misses=0))
+
+    def _boom(text):
+        raise EmbedError("ollama /api/embed request failed")
+
+    monkeypatch.setattr(routes, "embed", _boom)
+
+    try:
+        ask("anything", MockClient(), db)
+        raise AssertionError("expected EmbedError to propagate")
+    except EmbedError:
+        pass
+    assert len(db.added) == 1  # the failed request is still logged
+    row = db.added[0]
+    assert row.route == "error"
+    assert row.cache_hit is False
+    assert row.cost_usd == 0.0
