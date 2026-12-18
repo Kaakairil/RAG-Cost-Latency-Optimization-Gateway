@@ -26,9 +26,20 @@ PRICES: dict[str, tuple[float, float]] = {
 }
 
 
+def _canonical_model(model: str) -> str:
+    """Map a local Ollama alias (e.g. `qwen3:4b-gpu`) to the bare model name
+    the PRICE table is keyed on (`qwen3:4b`). Machine-local `-gpu`/`-cpu`
+    deployment suffixes must not zero out managed-API-equivalent pricing."""
+    for suffix in ("-gpu", "-cpu"):
+        if model.endswith(suffix):
+            return model[: -len(suffix)]
+    return model
+
+
 def compute_cost(model: str, input_tokens: int, output_tokens: int) -> float:
     """Cost in USD; 0.0 for models not in PRICES."""
-    if model not in PRICES:
+    canonical = _canonical_model(model)
+    if canonical not in PRICES:
         return 0.0
-    price_input, price_output = PRICES[model]
+    price_input, price_output = PRICES[canonical]
     return (input_tokens * price_input + output_tokens * price_output) / 1_000_000
