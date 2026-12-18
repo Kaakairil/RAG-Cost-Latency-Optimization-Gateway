@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from gateway.cache.embedder import embed
+from gateway.cache.embedder import EmbedError, embed
 from gateway.cache.store_pgvector import CacheStore
 from gateway.config import settings
 from gateway.db.session import get_db
@@ -29,7 +29,7 @@ from gateway.observability.cost import compute_cost
 from gateway.observability.logger import log_request
 from gateway.rag.generator import INSTRUCTION
 from gateway.rag.retriever import retrieve
-from gateway.router.fallback import should_fallback
+from gateway.router.fallback import confidence, should_fallback
 from gateway.router.heuristic import decide
 
 _DEFAULT_NS = "default"
@@ -70,7 +70,29 @@ def ask(query: str, llm, db, *, namespace: str | None = None, user_id: str | Non
     t0 = time.perf_counter()
     rid = uuid.uuid4()
     store = CacheStore()
-    query_vec = embed(query)
+    try:
+        query_vec = embed(query)
+    except EmbedError:
+        # Ollama down at embed time is the same 503 path as a failed
+        # generation: log the request, then re-raise (plan: logger can't be
+        # skipped on failure).
+        log_request(
+            db,
+            request_id=rid,
+            query=query,
+            route="error",
+            model=settings.embed_model,
+            cache_hit=False,
+            cache_similarity=None,
+            fallback=False,
+            cost_usd=0.0,
+            latency_ms=int((time.perf_counter() - t0) * 1000),
+            retrieval_ms=None,
+            generation_ms=None,
+            user_id=user_id,
+            namespace=ns,
+        )
+        raise
 
     # 1. semantic-cache lookup (R1): find_similarity returns entry + score.
     hit = store.find_similarity(query_vec, ns, db)
@@ -143,7 +165,9 @@ def ask(query: str, llm, db, *, namespace: str | None = None, user_id: str | Non
 
     # 5. fallback (PRD §13.7): weak small-model answer -> re-run on large.
     fell_back = False
-    if route == "small" and should_fallback(out.text, top_score):
+    if route == "small" and should_fallback(
+        confidence(out.text, top_score), settings.fallback_confidence_threshold
+    ):
         model = settings.llm_large_model
         out = generate(llm, query, context, model)
         fell_back = True
