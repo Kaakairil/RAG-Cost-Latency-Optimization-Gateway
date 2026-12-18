@@ -7,6 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 COPY pyproject.toml ./
 COPY src/ ./src/
+COPY dashboard/ ./dashboard/
 
 RUN pip install --no-cache-dir .
 
