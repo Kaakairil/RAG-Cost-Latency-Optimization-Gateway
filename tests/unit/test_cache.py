@@ -215,6 +215,30 @@ def test_purge_kind_deletes_only_requested_kind_and_returns_count():
     assert "cache" in db.statements[0].compile().params.values()
 
 
+def test_purge_kind_also_deletes_orphaned_cache_entries():
+    """Purging kind='cache' vectors must not leave orphaned CacheEntry rows:
+    the entries whose vectors were just deleted (that is, every kind='cache'
+    entry — corpus vectors carry entry_id NULL) go with them."""
+    from gateway.cache.store_pgvector import CacheStore
+
+    db = FakeSession(FakeResult(rowcount=3))
+    CacheStore().purge_kind("cache", db)
+    assert len(db.statements) == 2
+    delete_entries = _compiled(db.statements[1])
+    assert "DELETE FROM cache_entries" in delete_entries
+
+
+def test_purge_namespace_deletes_orphaned_entries_in_ns_only():
+    from gateway.cache.store_pgvector import CacheStore
+
+    db = FakeSession(FakeResult(rowcount=2))
+    CacheStore().purge_namespace("cache", "ns-x", db)
+    assert len(db.statements) == 2
+    delete_entries = _compiled(db.statements[1])
+    assert "DELETE FROM cache_entries" in delete_entries
+    assert "ns-x" in db.statements[1].compile().params.values()
+
+
 def test_count_kind_counts_only_requested_kind():
     from gateway.cache.store_pgvector import CacheStore
 
