@@ -6,7 +6,7 @@ A gateway in front of a RAG pipeline that cuts LLM cost and p95 latency — sema
 
 `POST /ask` answers a question through the full pipeline:
 
-1. **Semantic cache** — a near-duplicate question is answered from cache at $0 and ~10 ms.
+1. **Semantic cache** — a near-duplicate question is answered from cache at $0 and sub-second (embedding excluded).
 2. **Retrieval** — top-5 corpus chunks from pgvector ground the answer.
 3. **Router** — complex or weakly-grounded questions go to the large model (qwen3:8b); simple questions go to the small model (qwen3:4b).
 4. **Fallback** — if the small model's answer looks untrustworthy, it is re-run on the large model.
@@ -64,18 +64,18 @@ The eval harness runs the 60-question golden set (`eval/golden_set.jsonl`) throu
 
 | Metric | Baseline | Optimized | Delta |
 |---|---|---|---|
-| Total cost (USD, at published vendor prices) | 0.0000 | 0.0000 | n/a |
+| Total cost (USD, at published vendor prices) | 0.0018 | 0.0031 | **+69%** |
 | p50 latency (ms) | 15901.9 | 47096.8 | **+196%** |
 | p95 latency (ms) | 45196.5 | 107200.7 | **+137%** |
 | Mean quality (0–5, LLM-as-judge) | 2.909 | 3.145 | **+8.1%** |
 | Cache hit rate | 0.000 | 0.000 | n/a |
 
-5 rows failed transiently (q024, q025, q048, q056, q057) and are excluded from both arms. Full breakdown: `eval_results/report.md`, `eval_results/baseline.json`, `eval_results/optimized.json`.
+5 rows failed transiently (q024, q025, q048, q056, q057) and are excluded from both arms. Full breakdown: `eval_results/report.md`, `eval_results/baseline.json`, `eval_results/optimized.json`. Costs are the managed-API-equivalent of the local models at published vendor prices (arithmetic in `docs/tradeoffs.md`); actual Ollama spend is $0 for both arms.
 
 Honest summary against goals (details in [`docs/tradeoffs.md`](docs/tradeoffs.md)):
 
 - **G3 quality met** — optimized scored +8.1% over baseline on the judge.
-- **G1 cost / G2 latency not met on this run** — because (a) actual Ollama spend is **$0** for both arms (cost is a notional "at published vendor prices" figure — routing savings exist but vanish into rounding at this query count), (b) cache hit rate was 0.000 (the golden set has no repeated questions, so the cache — the one mechanism that wins latency — never fired), and (c) on local CPU the 70% fallback rate makes most optimized answers a second, full 8b generation. With cache-hit traffic and any non-CPU inference these flip; see the tradeoffs doc for the bounds of this claim.
+- **G1 cost / G2 latency not met on this run** — and the cost miss is a *real* one in the eval's own frame: optimized costs **+69%** more than baseline at published prices, because the 70% fallback rate makes most optimized answers a second, full 8b generation (first small pass + large re-run) instead of one 8b pass. Cost only "flatlines" if you look at actual local spend, which is $0 for both arms. Latency likewise: cache hit rate was 0.000 (the golden set has no repeated questions, so the one mechanism that wins latency/cost never fired), and on CPU the remaining 8b work is slow. With cache-hit traffic and any non-CPU inference these flip; see the tradeoffs doc for the bounds of this claim.
 
 ## Limitations
 
