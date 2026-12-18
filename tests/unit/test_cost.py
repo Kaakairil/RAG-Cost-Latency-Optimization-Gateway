@@ -20,3 +20,23 @@ def test_larger_qwen_costs_more():
     from gateway.observability import compute_cost
 
     assert compute_cost("qwen3:8b", 1000, 1000) > compute_cost("qwen3:4b", 1000, 1000)
+
+
+def test_compute_cost_normalizes_tool_suffix():
+    """Local Ollama model aliases in .env carry -gpu/-cpu suffixes; the PRICE
+    table is keyed on the bare model name. Suffix must not zero out cost."""
+    from gateway.observability import compute_cost
+
+    assert compute_cost("qwen3:4b-gpu", 1000, 1000) == pytest.approx(
+        compute_cost("qwen3:4b", 1000, 1000)
+    )
+    assert compute_cost("qwen3:8b-cpu", 1000, 1000) == pytest.approx(
+        compute_cost("qwen3:8b", 1000, 1000)
+    )
+
+
+def test_compute_cost_zero_unknown_suffix_model_still_zero():
+    """Normalization only maps known base names; unknown stays 0."""
+    from gateway.observability import compute_cost
+
+    assert compute_cost("nope-gpu", 5, 5) == 0.0
