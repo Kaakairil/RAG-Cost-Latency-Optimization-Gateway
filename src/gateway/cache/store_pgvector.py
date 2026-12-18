@@ -108,16 +108,26 @@ class CacheStore:
         db.commit()
 
     def purge_kind(self, kind: str, db: Session) -> int:
-        """Delete `vectors` rows where kind matches; return the deleted count."""
+        """Delete `vectors` rows where kind matches, then the CacheEntry rows
+        they orphaned. Each cache vector is its entry's only vector, so for
+        kind='cache' every cache entry is orphaned; corpus vectors carry
+        entry_id NULL and never orphan entries (Vector.entry_id is a one-way
+        FK — deleting the vector without the entry would orphan it)."""
         result = db.execute(delete(Vector).where(Vector.kind == kind))
+        if kind == CachePolicy.CACHE_KIND:
+            db.execute(delete(CacheEntry))
         db.commit()
         return result.rowcount
 
     def purge_namespace(self, kind: str, ns: str, db: Session) -> int:
-        """Delete `vectors` rows of `kind` scoped to `ns`; return deleted count."""
+        """Delete `vectors` rows of `kind` scoped to `ns`, then the CacheEntry
+        rows in `ns` they orphaned (a cache entry's only vector is kind='cache'
+        and lives in the entry's namespace)."""
         result = db.execute(
             delete(Vector).where(Vector.kind == kind, Vector.namespace == ns)
         )
+        if kind == CachePolicy.CACHE_KIND:
+            db.execute(delete(CacheEntry).where(CacheEntry.namespace == ns))
         db.commit()
         return result.rowcount
 
