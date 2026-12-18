@@ -12,14 +12,15 @@ Consequence: **every "cost" number in the eval is a notional price, not money sp
 
 | | Baseline | Optimized | Delta |
 |---|---|---|---|
+| Total cost (USD, at published prices) | 0.0018 | 0.0031 | **+69%** |
 | p50 latency (ms) | 15901.9 | 47096.8 | **+196%** |
 | p95 latency (ms) | 45196.5 | 107200.7 | **+137%** |
 | Mean quality (0–5) | 2.909 | 3.145 | **+8.1% ✅ (G3 met)** |
 
-- **G1 (cost) is not met**: at notional prices both arms cost ≈0.00 on 60 queries (30–50 s CPU generations, few tokens, roughly equal token splits — baseline 11.2k in/3.8k out vs optimized 11.2k in/12.0k out). Routing savings exist in principle (small-model token prices are lower) but on this tiny local sample they vanish into rounding, and the 70% fallback rate means most optimized answers are actually 8b re-runs.
+- **G1 (cost) is not met — and the miss is real in the eval's own frame.** At notional prices the optimized arm costs **+69%** more than baseline (0.0018 → 0.0031 USD on 60 queries). Two effects compound: the 70% fallback rate makes most optimized answers two generations (small pass + large re-run) priced at the 8b rate, while baseline is one 8b pass. Actual local spend is still $0 for both arms — the cost goal only "fails" against notional pricing, but in that frame it fails honestly, not by rounding.
 - **G2 (latency) is not met**: optimized p50/p95 are *worse*. Root causes, all environmental rather than architectural:
   - The write-to-cache + fallback double-generation adds a full second generation for 42 of 60 queries (small→large), and 4b CPU generation itself is ~30–50 s.
-  - Cache hit rate was **0.000** on the eval set — it contains **no repeated questions**, so the cache (the mechanism that wins latency) never fired. Threshold calibration (`docs/cache.md`) shows even hand-paraphrases mostly miss at 0.92.
+  - Cache hit rate was **0.000** on the eval set — it contains **no repeated questions**, so the cache (the mechanism that wins latency and cost) never fired. Threshold calibration (`docs/cache.md`) shows even hand-paraphrases mostly miss at 0.92.
   - A GPU or a cloud-hosted small model would flip these: cache hits are ~10 ms instead of a generation, and 4b inference is seconds, not tens of seconds.
 - **G3 (quality) is met**: +8.1% (LLM-as-judge 0–5). The fallback gate and large-model default *improve* quality at the cost of latency.
 
