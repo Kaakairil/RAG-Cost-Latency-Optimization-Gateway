@@ -3,6 +3,12 @@
 Salvage path after a lost-score resume: answers in the .part are valid but
 scores were wiped. Re-scores from stored answers only, no regeneration.
 
+ponytail: this exists because `run_eval._run` only re-judges rows with
+`failed:True`; a row that is `failed:False` but `score:None` is never
+re-queued, so a run killed mid-batch-judge stays stuck at the completeness
+gate. If resume ever re-judges unscored rows with stored answers, delete
+this script and remove the ponytail note.
+
 Usage: python eval/rejudge.py <label>
 """
 import json
