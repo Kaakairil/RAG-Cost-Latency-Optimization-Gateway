@@ -60,27 +60,29 @@ python -m eval.run_eval --label optimized     # cache + router + fallback
 
 The eval harness runs the 60-question golden set (`eval/golden_set.jsonl`) through baseline and optimized arms, measuring cost at published vendor prices, p50/p95 latency, and LLM-as-judge quality (qwen3:8b, excluded from p95). See `eval/run_eval.py`. Threshold tuning for the cache: `eval/threshold_sweep.py` → [`docs/cache.md`](docs/cache.md).
 
-## Results (golden set, 60 queries, local CPU — 2026-12-17)
+## Results (golden set, 60 queries, local CPU — 2026-12-19)
+
+Fixed 13.6/13.7 router + fallback, 0 failures, all 60 judged in both arms.
 
 | Metric | Baseline | Optimized | Delta |
 |---|---|---|---|
-| Total cost (USD, at published vendor prices) | 0.0018 | 0.0031 | **+69%** |
-| p50 latency (ms) | 15901.9 | 47096.8 | **+196%** |
-| p95 latency (ms) | 45196.5 | 107200.7 | **+137%** |
-| Mean quality (0–5, LLM-as-judge) | 2.909 | 3.145 | **+8.1%** |
-| Cache hit rate | 0.000 | 0.000 | n/a |
+| Total cost (USD, at published vendor prices) | 0.0019 | 0.0018 | **−6.8%** |
+| p50 latency (ms) | 17067.6 | 17752.3 | +4.0% |
+| p95 latency (ms) | 59959.5 | 49509.9 | **−17.4%** |
+| Mean quality (0–5, LLM-as-judge) | 2.983 | 2.917 | −2.2% |
+| Cache hit rate | 0.000 | 0.017 | 1 hit (q048) |
 
-5 rows failed transiently (q024, q025, q048, q056, q057) and are excluded from both arms. Full breakdown: `eval_results/report.md`, `eval_results/baseline.json`, `eval_results/optimized.json`. Costs are the managed-API-equivalent of the local models at published vendor prices (arithmetic in `docs/tradeoffs.md`); actual Ollama spend is $0 for both arms.
+0 rows failed. Full breakdown: `eval_results/report.md`, `eval_results/baseline.json`, `eval_results/optimized.json`. Costs are the managed-API-equivalent of the local models at published vendor prices (arithmetic in `docs/tradeoffs.md`); actual Ollama spend is $0 for both arms.
 
 Honest summary against goals (details in [`docs/tradeoffs.md`](docs/tradeoffs.md)):
 
-- **G3 quality met** — optimized scored +8.1% over baseline on the judge.
-- **G1 cost / G2 latency not met on this run** — and the cost miss is a *real* one in the eval's own frame: optimized costs **+69%** more than baseline at published prices, because the 70% fallback rate makes most optimized answers a second, full 8b generation (first small pass + large re-run) instead of one 8b pass. Cost only "flatlines" if you look at actual local spend, which is $0 for both arms. Latency likewise: cache hit rate was 0.000 (the golden set has no repeated questions, so the one mechanism that wins latency/cost never fired), and on CPU the remaining 8b work is slow. With cache-hit traffic and any non-CPU inference these flip; see the tradeoffs doc for the bounds of this claim.
+- **G3 quality is a wash** — optimized scored −2.2% (2.983 → 2.917) on the judge, within run-to-run noise of the 95%-of-baseline goal.
+- **G1 cost / G2 latency are latency-noise level, not met — because the router correctly refuses to use the small model here.** Measured retrieval top-scores on the golden set average 0.28 and sit below 0.75 for 59/60 queries, so PRD §13.6's weak-retrieval guard sends nearly everything to 8b. No small-model answers → no fallback → the cost/latency win of routing never engages on this set. Both arms are one 8b pass except one genuine cache hit (q048, sim 0.9315, $0, 4.6 s). The optimized p95 is −17.4% vs baseline and cost −6.8%, but the mechanisms that *actually* deliver ≥30%/≥40% — cache hits and confident-retrieval small routing — need a corpus or threshold setup where the router can fire. With cache-hit traffic and any non-CPU inference these flip; see the tradeoffs doc for the bounds of this claim.
 
 ## Limitations
 
 - **Self-eval confound**: the judge (qwen3:8b) is the same family that generates large-model answers; deltas partly reflect judge preference, not user-facing quality.
-- **Cache doesn't fire on the eval set**: fine for exact/near-exact repeat queries, but hand-written paraphrases mostly miss at the default threshold 0.92 (`docs/cache.md`).
+- **Cache rarely fires on the eval set**: the golden set is mostly novel questions, so the cache engaged once (q048 ↔ q018 paraphrase, sim 0.9315). Exact/near-exact repeat traffic is where the cache wins; threshold calibration in `docs/cache.md`.
 - **Local-CPU-only latency**: p50/p95 are laptop-CPU numbers, not representative of any hosted tier.
 - Small golden set (60), one run, no variance beyond retries.
 
