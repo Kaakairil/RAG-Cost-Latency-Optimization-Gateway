@@ -8,29 +8,31 @@ The gateway runs **entirely on local Ollama** — the execution cost is 0: no AP
 
 Consequence: **every "cost" number in the eval is a notional price, not money spent.** Actual Ollama spend is **$0**. The honest statement is: *evaluated at published vendor prices; actual local execution is free.* Cache hits are billed at $0 by construction.
 
-## G1 not met on this run — no cache hits + 70% fallback
+## G1/G2 not met on this run, G3 a wash — because the router correctly stays on the large model
+
+Fixed-code re-run (2026-12-19, 0 failures, all 60 judged in both arms):
 
 | | Baseline | Optimized | Delta |
 |---|---|---|---|
-| Total cost (USD, at published prices) | 0.0018 | 0.0031 | **+69%** |
-| p50 latency (ms) | 15901.9 | 47096.8 | **+196%** |
-| p95 latency (ms) | 45196.5 | 107200.7 | **+137%** |
-| Mean quality (0–5) | 2.909 | 3.145 | **+8.1% ✅ (G3 met)** |
+| Total cost (USD, at published prices) | 0.0019 | 0.0018 | **−6.8%** |
+| p50 latency (ms) | 17067.6 | 17752.3 | +4.0% |
+| p95 latency (ms) | 59959.5 | 49509.9 | **−17.4%** |
+| Mean quality (0–5) | 2.983 | 2.917 | −2.2% (G3 wash) |
+| Cache hit rate | 0.000 | 0.017 | 1 hit (q048) |
 
-- **G1 (cost) is not met — and the miss is real in the eval's own frame.** At notional prices the optimized arm costs **+69%** more than baseline (0.0018 → 0.0031 USD on 60 queries). Two effects compound: the 70% fallback rate makes most optimized answers two generations (small pass + large re-run) priced at the 8b rate, while baseline is one 8b pass. Actual local spend is still $0 for both arms — the cost goal only "fails" against notional pricing, but in that frame it fails honestly, not by rounding.
-- **G2 (latency) is not met**: optimized p50/p95 are *worse*. Root causes, all environmental rather than architectural:
-  - The write-to-cache + fallback double-generation adds a full second generation for 42 of 60 queries (small→large), and 4b CPU generation itself is ~30–50 s.
-  - Cache hit rate was **0.000** on the eval set — it contains **no repeated questions**, so the cache (the mechanism that wins latency and cost) never fired. Threshold calibration (`docs/cache.md`) shows even hand-paraphrases mostly miss at 0.92.
-  - A GPU or a cloud-hosted small model would flip these: cache hits are ~10 ms instead of a generation, and 4b inference is seconds, not tens of seconds.
-- **G3 (quality) is met**: +8.1% (LLM-as-judge 0–5). The fallback gate and large-model default *improve* quality at the cost of latency.
+- **G1 (cost) / G2 (p95 ≥30%) not met, and the miss is *inherent to the eval set*, not the code.** Measured retrieval top-scores on the golden set average **0.28** and fall below `ROUTER_MIN_RETRIEVAL_SCORE` (0.75) for **59/60** queries (several are exactly 0.0 — empty retrieval). PRD §13.6 step 1 (weak retrieval → large) therefore correctly routes almost every query to 8b, so optimized is ~one 8b pass per query, same as baseline. There are **no small-model answers and no fallbacks** on this set — the two mechanisms that earn the cost/latency win (cheap small pass, cache hit) never engage.
+- The deltas that do appear are real but small: optimized p95 −17.4% and cost −6.8% both come from the **one genuine cache hit** — q048 is a paraphrase of q018 (similarity 0.9315 ≥ 0.92), served at $0 in 4.6 s instead of a 24.9 s re-generation. p50 +4.0% / quality −2.2% are within CPU-run noise.
+- Solving for the intended 30%/40% goals needs traffic where the router *can* fire: cache-hit repeat queries, or a corpus/embedder whose grounding is confident enough (`top_score ≥ 0.75`) to route short simple questions to 4b. On CPU that second path may still be slow, but it stops being a cost-neutral re-run of 8b. Any non-CPU (GPU) small-model inference flips the latency story outright.
+- **Contrast with the pre-fix run (2026-12-17)**: the old router order (complex-hint first, confident-retrieval→small) let weak-retrieval *and* long queries go to 4b, produced a 70% fallback rate, and the optimized arm cost **+69%** / p95 **+137%**. Those numbers were the bug being fixed (13.6/13.7 restore), not the architecture's steady state.
 
 ## Limitations
 
 1. **Self-eval confound (judge == generator).** The judge is qwen3:8b — the same model family that generates the large-model answers (spec flags this). Score deltas partly reflect judge preference toward 8b-style output, not user-facing quality. An external judge model or human spot-check would be needed to confirm.
-2. **Cache doesn't fire on the golden set.** Measured hit rate 0.000 (no repeats in the eval set — it is biased to *paraphrases*, which hit ≤10% at FP-free thresholds per `docs/cache.md`). The cache's real benefit is exact/near-exact repeat queries, which the golden set does not exercise.
-3. **Local-CPU-only latency.** All timing is one 16 GB laptop CPU; generation dominates. p95 numbers are not representative of any hosted inference tier.
-4. **Small golden set, one run.** 60 questions; 5 rows failed transiently (q024, q025, q048, q056, q057) and are excluded from both arms (spec: judge excluded from p95; failures excluded consistently). No variance/repeat runs beyond retry.
-5. **Threshold is embedder-dependent.** Operating point 0.92 was tuned for the `all-minilm` embedder over this corpus; a different embedder would need its own sweep (`eval/threshold_sweep.py`).
+2. **Router never exits the large path on this eval set.** Measured retrieval top-scores are weak here (mean 0.28, 59/60 < 0.75), so §13.6 step 1 routes to 8b and the small+fallback path is never exercised live (it is unit-tested only). The golden set does not demonstrate the routing win; a confident-grounding corpus or cache-hit traffic would.
+3. **Cache engages once on the golden set** (q048 ↔ q018 paraphrase, sim 0.9315 ≥ 0.92, $0 / 4.6 s). The set is mostly novel questions; the cache's real benefit is exact/near-exact repeat traffic, which it demonstrates only thinly here.
+4. **Local-CPU-only latency.** All timing is one 16 GB laptop CPU; generation dominates. p95 numbers are not representative of any hosted inference tier.
+5. **Small golden set, one run.** 60 questions; this run had **0 failures** (both arms, all 60 judged). One run, no variance/repeat beyond retries.
+6. **Threshold is embedder-dependent.** Operating point 0.92 was tuned for the `all-minilm` embedder over this corpus; a different embedder would need its own sweep (`eval/threshold_sweep.py`).
 
 ## Documented deviations from spec
 
@@ -41,7 +43,7 @@ Consequence: **every "cost" number in the eval is a notional price, not money sp
 
 ## Future work
 
-- Trained router classifier + online learning from fallback events (replaces the heuristic, reduces the 70% fallback rate).
+- Trained router classifier + online learning from fallback events (replaces the heuristic, and can relax the weak-retrieval guard when a confident small-model answer is available).
 - Cache warm-up from request logs; per-namespace threshold tuning; better embedder.
 - GPU / hosted small model for representative latency, and a hosted judge to remove confound #1.
 - Streaming responses.
