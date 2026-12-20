@@ -52,7 +52,7 @@
 - Consumes: `routes_ask.py` embed/llm failure handler (current: `except EmbedError:` / `except LLMError:` → logs `route="error"` then re-raises).
 - Produces: `_log_request`-compatible error row with `route="error"` persisted, then HTTP 503; new migration 0003 relaxing the CHECK; `Makefile` `migrate:` applying all `supabase/migrations/*.sql`.
 
-- [ ] **Step 1: Write failing test**
+- [x] **Step 1: Write failing test**
 
 ```python
 # tests/test_route_error.py
@@ -66,9 +66,9 @@ def test_embed_error_returns_503_not_500(monkeypatch):
     # assert one requests row persisted with route == "error" (mock session .add/commit)
 ```
 
-- [ ] **Step 2: Run to verify fail** — Run: `pytest tests/test_route_error.py -v`. Expected: FAIL (500 / no row: IntegrityError on CHECK).
+- [x] **Step 2: Run to verify fail** — Run: `pytest tests/test_route_error.py -v`. Expected: FAIL (500 / no row: IntegrityError on CHECK).
 
-- [ ] **Step 3: Write `supabase/migrations/0003_allow_error_route.sql`**
+- [x] **Step 3: Write `supabase/migrations/0003_allow_error_route.sql`**
 
 ```sql
 -- 0003: relax requests.route CHECK to admit 'error' (routes_ask.py logs it on LLM/embed failure)
@@ -76,11 +76,11 @@ ALTER TABLE requests DROP CONSTRAINT IF EXISTS requests_route_check;
 ALTER TABLE requests ADD CONSTRAINT requests_route_check CHECK (route IN ('cache','small','large','error'));
 ```
 
-- [ ] **Step 4: Make `routes_ask.py` error path persist + 503** — On `EmbedError`/`LLMError`, `_log_request(... route="error", model=<current>, latency_ms=0, fallback=False)` then return `JSONResponse(status_code=503, ...)` instead of re-raising. Apply 0003 to live DB via Supabase MCP `apply_migration` (name `allow_error_route`).
+- [x] **Step 4: Make `routes_ask.py` error path persist + 503** — On `EmbedError`/`LLMError`, `_log_request(... route="error", model=<current>, latency_ms=0, fallback=False)` then return `JSONResponse(status_code=503, ...)` instead of re-raising. Apply 0003 to live DB via Supabase MCP `apply_migration` (name `allow_error_route`).
 
-- [ ] **Step 5: Fix `Makefile` `migrate:` to run all `supabase/migrations/*.sql` in filename order** — replace the single-file `0001_init.sql` execution with a loop over `sorted(pathlib.Path("supabase/migrations").glob("*.sql"))`.
+- [x] **Step 5: Fix `Makefile` `migrate:` to run all `supabase/migrations/*.sql` in filename order** — replace the single-file `0001_init.sql` execution with a loop over `sorted(pathlib.Path("supabase/migrations").glob("*.sql"))`.
 
-- [ ] **Step 6: Run test to verify pass** — `pytest tests/test_route_error.py -v`. Expected: PASS (503 + row route="error").
+- [x] **Step 6: Run test to verify pass** — `pytest tests/test_route_error.py -v`. Expected: PASS (503 + row route="error").
 
 - [ ] **Step 7: Commit** — two commits: `git add supabase/migrations/0003_allow_error_route.sql && git commit -m "fix(db): allow error route in requests CHECK"` then `git add Makefile src/gateway/api/routes_ask.py tests/test_route_error.py && git commit -m "fix(ask): persist error rows + return 503; make migrate runs all files"`. Push each to `origin/main`.
 
