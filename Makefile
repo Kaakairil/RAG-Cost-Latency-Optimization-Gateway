@@ -20,4 +20,4 @@ eval:
 	python -m eval.run_eval
 
 migrate:
-	python -c "import pathlib, os, psycopg; conn = psycopg.connect(os.environ['SUPABASE_DB_URL']); conn.autocommit = True; conn.cursor().execute(pathlib.Path('supabase/migrations/0001_init.sql').read_text()); conn.close(); print('migrated 0001_init.sql')"
+	python -c "import pathlib, os, psycopg; conn = psycopg.connect(os.environ['SUPABASE_DB_URL']); conn.autocommit = True; [conn.cursor().execute(p.read_text()) for p in sorted(pathlib.Path('supabase/migrations').glob('*.sql'))]; conn.close(); print('migrated', *[p.name for p in sorted(pathlib.Path('supabase/migrations').glob('*.sql'))])"
