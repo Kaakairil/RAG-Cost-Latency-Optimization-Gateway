@@ -200,3 +200,33 @@ def test_embed_failure_logs_request_and_reraises(monkeypatch):
     assert row.route == "error"
     assert row.cache_hit is False
     assert row.cost_usd == 0.0
+
+
+def test_decide_uses_settings_min_retrieval_score(monkeypatch):
+    """Fix 0.2: the router threshold comes from settings, not a hardcoded 0.75.
+
+    With `router_min_retrieval_score` at 0.6, a retrieval score of 0.7 is no
+    longer weak -> routes small; at the default 0.75 it would route large.
+    """
+    ask, LLMOutput, MockClient = _import(monkeypatch)
+    db = _fake_db()
+    store = _fake_cache(misses=1)
+    calls = []
+
+    class RecordingClient:
+        def generate(self, prompt, context, model, temperature=0.0, seed=42, top_p=0.9, top_k=40):
+            calls.append((model, context))
+            return LLMOutput(text="answer", input_tokens=5, output_tokens=5)
+
+    import gateway.api.routes_ask as routes
+
+    monkeypatch.setattr(routes, "CacheStore", lambda policy=None: store)
+    monkeypatch.setattr(routes, "retrieve", lambda qv, db, k=5, ns="default": (["chunk"], 0.7))
+    monkeypatch.setattr(routes, "embed", lambda text: [0.0] * 384)
+    monkeypatch.setattr(routes.settings, "router_min_retrieval_score", 0.6)
+
+    result = ask("how do i index this api", RecordingClient(), db)
+
+    assert result["meta"]["route"] == "small"
+    assert result["meta"]["cache_hit"] is False
+    assert calls[0][0] == routes.settings.llm_small_model

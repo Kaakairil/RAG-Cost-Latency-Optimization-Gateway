@@ -77,3 +77,16 @@ def test_is_complex_matches_only_verbatim_hints():
     assert not is_complex("list all the errors")
     assert not is_complex("relationship between X and Y")
     assert not is_complex("set the port to 8080")
+
+
+def test_is_complex_requires_word_boundaries():
+    """Fix 2.3: hints are whole words, not substrings.
+
+    "whyso" must not match "why", and "divs" must not match "vs".
+    """
+    assert is_complex("whyso") is False
+    assert is_complex("why") is True
+    assert is_complex("compare X vs Y") is True
+    assert is_complex("the divs are red") is False
+    assert is_complex("versus AI") is True
+    assert is_complex("the ad isversus the other") is False
