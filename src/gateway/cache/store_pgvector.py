@@ -6,14 +6,32 @@ namespace among non-expired entries, with the similarity threshold applied
 in Python (not SQL).
 """
 
+import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from gateway.cache.embedder import embed
 from gateway.cache.policy import CachePolicy
 from gateway.db.models import CacheEntry, Vector
+
+
+@dataclass(frozen=True)
+class CacheHit:
+    """Plain (non-ORM) cache lookup result.
+
+    Carries the columns the request flow needs after the session is closed
+    or rolled back. Holding scalars read inside the session means reading
+    `query`/`answer`/`namespace` afterwards never raises
+    `DetachedInstanceError`, unlike the ORM `CacheEntry` it replaces.
+    """
+
+    id: uuid.UUID
+    query: str
+    answer: str
+    namespace: str
 
 
 class CacheStore:
@@ -36,22 +54,6 @@ class CacheStore:
         overrides it. The threshold gate is applied in Python, after SQL
         returns the single best non-expired candidate (R1 SQL).
         """
-        hit = self.find_similarity(query_vec, ns, db, thresh)
-        return hit[0] if hit else None
-
-    def find_similarity(
-        self,
-        query_vec: list[float],
-        ns: str,
-        db: Session,
-        thresh: float | None = None,
-    ) -> tuple[CacheEntry, float] | None:
-        """Like ``similarity`` but also returns the winning cosine similarity.
-
-        The score is what the request flow reports as ``cache_similarity``;
-        ``similarity`` discards it, so the route calls this on the cache-hit
-        path and ``similarity`` elsewhere.
-        """
         distance = Vector.embedding.cosine_distance(query_vec)
         stmt = (
             select(CacheEntry, (1 - distance).label("similarity"))
@@ -67,7 +69,45 @@ class CacheStore:
         entry, score = row
         if not self.policy.accepts(score, thresh):
             return None
-        return entry, float(score)
+        return entry
+
+    def find_similarity(
+        self,
+        query_vec: list[float],
+        ns: str,
+        db: Session,
+        thresh: float | None = None,
+    ) -> tuple[CacheHit, float] | None:
+        """Like ``similarity`` but returns a plain ``CacheHit`` plus the score.
+
+        Selects only the columns the request flow needs, read into scalars
+        inside the session, so the result stays usable after `db.close()` /
+        `db.rollback()`. The score is what gets reported as
+        ``cache_similarity``; ``similarity`` (ORM entry) is used by callers
+        that then mutate or refresh the entry.
+        """
+        distance = Vector.embedding.cosine_distance(query_vec)
+        stmt = (
+            select(
+                CacheEntry.id,
+                CacheEntry.query,
+                CacheEntry.answer,
+                CacheEntry.namespace,
+                (1 - distance).label("similarity"),
+            )
+            .join(Vector, Vector.entry_id == CacheEntry.id)
+            .where(CacheEntry.namespace == ns, CacheEntry.expires_at > func.now())
+            .order_by(distance)
+            .limit(1)
+        )
+        row = db.execute(stmt).first()
+        db.rollback()  # no open read txn survives into the long generate below
+        if row is None:
+            return None
+        hit_id, query, answer, hit_ns, score = row
+        if not self.policy.accepts(score, thresh):
+            return None
+        return CacheHit(id=hit_id, query=query, answer=answer, namespace=hit_ns), float(score)
 
     def upsert_from_generation(
         self,
@@ -102,9 +142,18 @@ class CacheStore:
         db.commit()
         return entry
 
-    def hit(self, entry: CacheEntry, db: Session) -> None:
-        """Increment `entry.hit_count` and commit."""
-        entry.hit_count = (entry.hit_count or 0) + 1
+    def hit(self, hit_id: uuid.UUID, db: Session) -> None:
+        """Increment `hit_count` for the cache entry with `hit_id` and commit.
+
+        Id-only: takes the `CacheHit.id` from the lookup path, never a live
+        ORM object, so nothing lazy-loads after a rollback. Uses a bulk
+        UPDATE so no row is fetched into the session.
+        """
+        db.execute(
+            update(CacheEntry)
+            .where(CacheEntry.id == hit_id)
+            .values(hit_count=CacheEntry.hit_count + 1)
+        )
         db.commit()
 
     def purge_kind(self, kind: str, db: Session) -> int:
