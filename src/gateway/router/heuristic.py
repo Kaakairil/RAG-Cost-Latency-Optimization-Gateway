@@ -22,9 +22,11 @@ COMPLEX_HINTS = (
     "explain step by step",
 )
 
-# Simple join for a single regex pass (avoids per-hint looping).
+# Single regex pass with whole-word boundaries on the alternation, so a hint
+# only fires as a standalone word — "whyso" is not "why", "divs" is not "vs"
+# (fix 2.3). Order longest-first so "versus" wins over "vs" on "versus X".
 _COMPLEX_RE = re.compile(
-    r"(?:{})".format("|".join(re.escape(h) for h in COMPLEX_HINTS)),
+    r"\b(?:{})\b".format("|".join(re.escape(h) for h in sorted(COMPLEX_HINTS, key=len, reverse=True))),
     re.IGNORECASE,
 )
 
