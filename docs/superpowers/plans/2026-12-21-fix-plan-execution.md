@@ -82,7 +82,7 @@ ALTER TABLE requests ADD CONSTRAINT requests_route_check CHECK (route IN ('cache
 
 - [x] **Step 6: Run test to verify pass** — `pytest tests/test_route_error.py -v`. Expected: PASS (503 + row route="error").
 
-- [ ] **Step 7: Commit** — two commits: `git add supabase/migrations/0003_allow_error_route.sql && git commit -m "fix(db): allow error route in requests CHECK"` then `git add Makefile src/gateway/api/routes_ask.py tests/test_route_error.py && git commit -m "fix(ask): persist error rows + return 503; make migrate runs all files"`. Push each to `origin/main`.
+- [x] **Step 7: Commit** — two commits: `git add supabase/migrations/0003_allow_error_route.sql && git commit -m "fix(db): allow error route in requests CHECK"` then `git add Makefile src/gateway/api/routes_ask.py tests/test_route_error.py && git commit -m "fix(ask): persist error rows + return 503; make migrate runs all files"`. Push each to `origin/main`.
 
 ## Task 1: Fix 1.1 — embedder comparison to raise retrieval top_score (experiment; gate threshold change)
 
@@ -96,12 +96,12 @@ ALTER TABLE requests ADD CONSTRAINT requests_route_check CHECK (route IN ('cache
 - Consumes: `golden_set.jsonl` (GOLDEN_FILE, in eval/), `gateway.cache.embedder.embed_batch`, live Ollama.
 - Produces: `embedder_compare.py` → prints, per embedder, mean/p50/p10 top_score over the golden set (retrieval top-1 cosine vs corpus, corpus embedded with the **same** embedder), and picks a winner or recommends staying on `all-minilm-l6-v2`.
 
-- [ ] **Step 1: Start Ollama** — run the serve command from Global Constraints (background). Pull `nomic-embed-text`, `bge-m3`. (Ollama is currently OFF.)
-- [ ] **Step 2: Write `eval/embedder_compare.py`** — for each embedder in `["all-minilm-l6-v2", "nomic-embed-text", "bge-m3"]`: embed all 60 corpus vectors into `vectors` kind=corpus under a scratch namespace, embed the golden-set origin+paraphrase queries, compute top-1 cosine top_score distribution vs the corpus; print mean/p50/p10 and count<0.75. Does NOT write corpus permanently — reuses/overwrites a scratch namespace.
-- [ ] **Step 3: Run it** — `python eval/embedder_compare.py`. Record the table.
-- [ ] **Step 4: Decide** — if a candidate clears the plan's target (mean top_score materially above 0.28 with count<0.75 near zero), set `EMBED_MODEL` default in `config.py` to the winner and note dimension change if ≠384 (bge-m3=1024 → requires migration; treat as out-of-scope unless winner is 384-dim). Otherwise keep `all-minilm-l6-v2` and record "low top_score is a corpus-space property, not embedder-truncation — accepted."
-- [ ] **Step 5: Record verdict in `docs/cache.md`** — measured numbers per embedder, the decision, and why the router threshold stays at 0.75 (or moves only if evidence supports).
-- [ ] **Step 6: Commit** — one commit per changed file: `eval/embedder_compare.py`; `src/gateway/config.py` (only if embed model changed); `docs/cache.md`. Push each.
+- [x] **Step 1: Start Ollama** — run the serve command from Global Constraints (background). Pull `nomic-embed-text`, `bge-m3`. (Ollama is currently OFF.)
+- [x] **Step 2: Write `eval/embedder_compare.py`** — for each embedder in `["all-minilm-l6-v2", "nomic-embed-text", "bge-m3"]`: embed all 60 corpus vectors into `vectors` kind=corpus under a scratch namespace, embed the golden-set origin+paraphrase queries, compute top-1 cosine top_score distribution vs the corpus; print mean/p50/p10 and count<0.75. Does NOT write corpus permanently — reuses/overwrites a scratch namespace.
+- [x] **Step 3: Run it** — `python eval/embedder_compare.py`. Record the table.
+- [x] **Step 4: Decide** — if a candidate clears the plan's target (mean top_score materially above 0.28 with count<0.75 near zero), set `EMBED_MODEL` default in `config.py` to the winner and note dimension change if ≠384 (bge-m3=1024 → requires migration; treat as out-of-scope unless winner is 384-dim). Otherwise keep `all-minilm-l6-v2` and record "low top_score is a corpus-space property, not embedder-truncation — accepted."
+- [x] **Step 5: Record verdict in `docs/cache.md`** — measured numbers per embedder, the decision, and why the router threshold stays at 0.75 (or moves only if evidence supports).
+- [x] **Step 6: Commit** — one commit per changed file: `eval/embedder_compare.py`; `src/gateway/config.py` (only if embed model changed); `docs/cache.md`. Push each.
 
 ## Task 2: Fix 1.2 + 2.1/2.2 — cache threshold re-sweep + kill DetachedInstanceError
 
@@ -116,14 +116,14 @@ ALTER TABLE requests ADD CONSTRAINT requests_route_check CHECK (route IN ('cache
 - Consumes: Task 1's embedder verdict; `cache/store_pgvector.py` `find_similarity(query_vec, ns, db, thresh=None) -> tuple[CacheEntry, float] | None`; `CachePolicy(sim_threshold=settings.cache_sim_threshold)`.
 - Produces: `find_similarity` returns `tuple[CacheHit, float]` where `CacheHit` is a plain (non-ORM) object (dataclass with `query`, `answer`, `namespace`); `hit(entry_id, db)` takes an id/plain value and increments count. Threshold sweep prints hit_rate/fp_rate per threshold on the winner embedder.
 
-- [ ] **Step 1: Write failing test** — `tests/test_cache_hit_values.py`: after `find_similarity` returns, `db.close()` then read `hit.query`/`hit.answer` — must not raise `DetachedInstanceError`.
-- [ ] **Step 2: Run to verify fail** — `pytest tests/test_cache_hit_values.py -v`. Expected: FAIL (DetachedInstanceError on current expired ORM object).
-- [ ] **Step 3: Add `CacheHit` dataclass; make `find_similarity` return it** — read `query`, `answer`, `namespace`, `id` inside the session (select those columns, not the ORM object), return `CacheHit(...)` + score. No `db.rollback()` after select (it expires results). Update `similarity()` shim to unwrap.
-- [ ] **Step 4: Rewrite `hit()`** — accept `hit` (CacheHit) and `db`; increment `CacheEntry.hit_count` via `UPDATE ... WHERE id=hit.id` (bulk update), commit. No lazy-load of the row.
-- [ ] **Step 5: Fix cache-hit path in `routes_ask.py`** — after `entry, sim = hit`, use `store.hit(entry, db)` (now id-only) and read answer/namespace from the plain `CacheHit` — remove `entry.answer` expired-attr re-select.
-- [ ] **Step 6: Run test + sweep** — `pytest tests/test_cache_hit_values.py -v` PASS. Then run `eval/threshold_sweep.py` on the Task 1 embedder. If a threshold ≠0.92 strictly improves hit_rate without inflating fp_rate, update `CACHE_SIM_THRESHOLD` default in `config.py` + `.env.example`; else keep 0.92.
-- [ ] **Step 7: Record in `docs/cache.md`** — new threshold + measured hit_rate/fp_rate; correct the earlier hit-rate claim with the new evidence.
-- [ ] **Step 8: Commit** — one file per commit: `store_pgvector.py`, `routes_ask.py`, `config.py` (if changed), `threshold_sweep.py` (if changed), `docs/cache.md`. Push each.
+- [x] **Step 1: Write failing test** — `tests/test_cache_hit_values.py`: after `find_similarity` returns, `db.close()` then read `hit.query`/`hit.answer` — must not raise `DetachedInstanceError`.
+- [x] **Step 2: Run to verify fail** — `pytest tests/test_cache_hit_values.py -v`. Expected: FAIL (DetachedInstanceError on current expired ORM object).
+- [x] **Step 3: Add `CacheHit` dataclass; make `find_similarity` return it** — read `query`, `answer`, `namespace`, `id` inside the session (select those columns, not the ORM object), return `CacheHit(...)` + score. No `db.rollback()` after select (it expires results). Update `similarity()` shim to unwrap.
+- [x] **Step 4: Rewrite `hit()`** — accept `hit` (CacheHit) and `db`; increment `CacheEntry.hit_count` via `UPDATE ... WHERE id=hit.id` (bulk update), commit. No lazy-load of the row.
+- [x] **Step 5: Fix cache-hit path in `routes_ask.py`** — after `entry, sim = hit`, use `store.hit(entry, db)` (now id-only) and read answer/namespace from the plain `CacheHit` — remove `entry.answer` expired-attr re-select.
+- [x] **Step 6: Run test + sweep** — `pytest tests/test_cache_hit_values.py -v` PASS. Then run `eval/threshold_sweep.py` on the Task 1 embedder. If a threshold ≠0.92 strictly improves hit_rate without inflating fp_rate, update `CACHE_SIM_THRESHOLD` default in `config.py` + `.env.example`; else keep 0.92.
+- [x] **Step 7: Record in `docs/cache.md`** — new threshold + measured hit_rate/fp_rate; correct the earlier hit-rate claim with the new evidence.
+- [x] **Step 8: Commit** — one file per commit: `store_pgvector.py`, `routes_ask.py`, `config.py` (if changed), `threshold_sweep.py` (if changed), `docs/cache.md`. Push each.
 
 ## Task 3: Fix 0.2 + 2.3 — pass settings to router; word-boundary regex
 
@@ -136,14 +136,14 @@ ALTER TABLE requests ADD CONSTRAINT requests_route_check CHECK (route IN ('cache
 - Consumes: `gateway.config.settings`; `router.heuristic.decide(query, top_score, token_estimate, *, min_retrieval_score=0.75, max_tokens_small=40) -> str`.
 - Produces: `decide` called with `min_retrieval_score=settings.router_min_retrieval_score, max_tokens_small=settings.router_max_tokens_small`; `is_complex` matches hints only as whole words.
 
-- [ ] **Step 1: Write failing tests** — `tests/test_router.py`:
+- [x] **Step 1: Write failing tests** — `tests/test_router.py`:
   - `is_complex("whyso") is False`, `is_complex("why") is True`, `is_complex("compare X vs Y") is True`, `is_complex("the divs are red") is False`.
   - a `decide(...)` call where `settings.router_min_retrieval_score` is set e.g. 0.6 routes a weak-retrieval query to large only if top_score < 0.6 (proves settings flow, not hardcoded 0.75).
-- [ ] **Step 2: Run to verify fail** — `pytest tests/test_router.py -v`. Expected: FAIL (current regex has no word boundaries; decide not settings-driven at call site).
-- [ ] **Step 3: Fix `_COMPLEX_RE`** — wrap each hint in `\b(?:...)\b` with alternation inside `\b(?:h1|h2|...)\b` (word boundaries on the whole alternation) so substrings like "divs"/"whyso" don't match.
-- [ ] **Step 4: Pass settings in `routes_ask.py:140`** — `route = decide(query, top_score, len(query.split()), min_retrieval_score=settings.router_min_retrieval_score, max_tokens_small=settings.router_max_tokens_small)`.
-- [ ] **Step 5: Run tests to verify pass** — `pytest tests/test_router.py -v`. PASS.
-- [ ] **Step 6: Commit** — `heuristic.py`, `routes_ask.py`, `tests/test_router.py` — one commit each, push each.
+- [x] **Step 2: Run to verify fail** — `pytest tests/test_router.py -v`. Expected: FAIL (current regex has no word boundaries; decide not settings-driven at call site).
+- [x] **Step 3: Fix `_COMPLEX_RE`** — wrap each hint in `\b(?:...)\b` with alternation inside `\b(?:h1|h2|...)\b` (word boundaries on the whole alternation) so substrings like "divs"/"whyso" don't match.
+- [x] **Step 4: Pass settings in `routes_ask.py:140`** — `route = decide(query, top_score, len(query.split()), min_retrieval_score=settings.router_min_retrieval_score, max_tokens_small=settings.router_max_tokens_small)`.
+- [x] **Step 5: Run tests to verify pass** — `pytest tests/test_router.py -v`. PASS.
+- [x] **Step 6: Commit** — `heuristic.py`, `routes_ask.py`, `tests/test_router.py` — one commit each, push each.
 
 ## Task 4: Fix 0.4 — don't purge cache on eval resume
 
@@ -154,11 +154,11 @@ ALTER TABLE requests ADD CONSTRAINT requests_route_check CHECK (route IN ('cache
 - Consumes: existing `store.purge_namespace(CachePolicy.CACHE_KIND, ns, db)`.
 - Produces: purge runs only when starting a fresh run (no existing checkpoint/done state), never on a resume.
 
-- [ ] **Step 1: Read `run_eval.py` resume branch** — locate where resume vs fresh is determined (checkpoint file presence / `done` dict).
-- [ ] **Step 2: Gate the purge** — `if not resuming: store.purge_namespace(...)` before first `_run`. Existing behavior preserved on fresh runs.
-- [ ] **Step 3: Verify** — run `python eval/run_eval.py --resume` (or equivalent existing flag path) on a namespace with pre-seeded cache; assert cache rows survive (SQL: count cache rows before/after).
-- [ ] **Step 4: Commit** — `run_eval.py`, push.
-- [ ] **Step 5: Apply 0004 (drop leftover ivfflat index) as its own commit** — `supabase/migrations/0004_drop_leftover_ivf_index.sql`:
+- [x] **Step 1: Read `run_eval.py` resume branch** — locate where resume vs fresh is determined (checkpoint file presence / `done` dict).
+- [x] **Step 2: Gate the purge** — `if not resuming: store.purge_namespace(...)` before first `_run`. Existing behavior preserved on fresh runs.
+- [x] **Step 3: Verify** — run `python eval/run_eval.py --resume` (or equivalent existing flag path) on a namespace with pre-seeded cache; assert cache rows survive (SQL: count cache rows before/after).
+- [x] **Step 4: Commit** — `run_eval.py`, push.
+- [x] **Step 5: Apply 0004 (drop leftover ivfflat index) as its own commit** — `supabase/migrations/0004_drop_leftover_ivf_index.sql`:
 
 ```sql
 -- 0004: drop leftover ivfflat index (0002 dropped a wrong name; hnsw idx_vectors_embedding_hnsw is authoritative)
