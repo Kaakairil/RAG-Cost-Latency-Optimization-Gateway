@@ -129,6 +129,7 @@ def test_cache_hit_returns_cached_answer_zero_cost(monkeypatch):
     db = _fake_db()
 
     class FakeEntry:
+        id = "fake-entry-id"
         query = "install steps"
         answer = "already cached"
 

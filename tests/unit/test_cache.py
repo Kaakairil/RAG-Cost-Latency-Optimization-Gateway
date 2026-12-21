@@ -199,8 +199,11 @@ def test_hit_increments_hit_count_and_commits():
 
     entry = _make_entry(hit_count=4)
     db = FakeSession()
-    CacheStore().hit(entry, db)
-    assert entry.hit_count == 5
+    CacheStore().hit(entry.id, db)
+    sql = _compiled(db.statements[0])
+    assert "UPDATE cache_entries" in sql
+    assert "hit_count" in sql
+    assert "cache_entries.hit_count" in sql  # RHS references the column (increment)
     assert db.commit_calls == 1
 
 

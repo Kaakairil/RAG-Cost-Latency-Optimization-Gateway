@@ -153,7 +153,7 @@ def test_hit_increments_count_and_similarity_does_not(db):
     v1 = _unit_vec()
     entry = store.upsert_from_generation("q", "answer", ns, session, query_vec=v1)
 
-    store.hit(entry, session)
+    store.hit(entry.id, session)
     session.expire(entry)
     session.refresh(entry)
     assert entry.hit_count == 1
