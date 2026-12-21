@@ -43,9 +43,13 @@ def _normalize(vector: list[float]) -> list[float]:
     return [x / norm for x in vector]
 
 
-def embed_batch(texts: list[str]) -> list[list[float]]:
-    """Embed a batch of texts; returns one 384-dim L2-normalized vector each."""
-    payload = {"model": settings.embed_model, "input": texts}
+def embed_batch(texts: list[str], model: str | None = None) -> list[list[float]]:
+    """Embed a batch of texts; returns one L2-normalized vector each.
+
+    `model` overrides `settings.embed_model` per call (used by the embedder
+    comparison); default keeps the configured model.
+    """
+    payload = {"model": model or settings.embed_model, "input": texts}
     data = _httpx_post(payload)
     embeddings = data.get("embeddings")
     if not isinstance(embeddings, list) or len(embeddings) != len(texts):
@@ -53,6 +57,6 @@ def embed_batch(texts: list[str]) -> list[list[float]]:
     return [_normalize(list(vector)) for vector in embeddings]
 
 
-def embed(text: str) -> list[float]:
-    """Embed a single text; returns a 384-dim L2-normalized vector."""
-    return embed_batch([text])[0]
+def embed(text: str, model: str | None = None) -> list[float]:
+    """Embed a single text; returns an L2-normalized vector."""
+    return embed_batch([text], model=model)[0]
