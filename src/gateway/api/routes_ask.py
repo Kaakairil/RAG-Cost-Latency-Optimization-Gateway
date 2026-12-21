@@ -136,8 +136,15 @@ def ask(query: str, llm, db, *, namespace: str | None = None, user_id: str | Non
     retrieval_ms = int((time.perf_counter() - t_ret) * 1000)
     context = "\n\n".join(chunks)
 
-    # 3. heuristic routing (PRD §13.6): small is the cheap default.
-    route = decide(query, top_score, len(query.split()))
+    # 3. heuristic routing (PRD §13.6): small is the cheap default. Thresholds
+    # come from settings so config changes flow through (fix 0.2).
+    route = decide(
+        query,
+        top_score,
+        len(query.split()),
+        min_retrieval_score=settings.router_min_retrieval_score,
+        max_tokens_small=settings.router_max_tokens_small,
+    )
     model = settings.llm_small_model if route == "small" else settings.llm_large_model
 
     # 4. grounded generation (spec: temperature 0, seed 42, top_p 0.9, top_k 40).
