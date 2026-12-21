@@ -50,6 +50,20 @@ The eval set is mostly novel questions, so measured cache hit rate in `eval_resu
 
 Cache TTL default `CACHE_TTL_SECONDS=86400` (24h). To lift hit rate on paraphrase-y traffic, future work is a finer-tuned embedder, a trainable threshold per namespace, or a two-tier lookup (exact-first + semantic).
 
+## Embedder comparison (fix 1.1) — verdict: keep `all-minilm`
+
+`eval/embedder_compare.py` embeds the 59 eval-namespace corpus chunks and all 60 golden-queries with each candidate embedder (same embedder for corpus and queries), computes the top-1 corpus cosine per query, and reports the distribution over queries.
+
+| embedder | dim | mean | p50 | p10 | below 0.75 (weak retrieval) |
+|---|---|---|---|---|---|
+| `all-minilm` (prod, 384) | 384 | 0.56 | 0.57 | 0.43 | 57/60 |
+| `nomic-embed-text` | 768 | 0.72 | 0.74 | 0.61 | 37/60 |
+| `bge-m3` | 1024 | 0.62 | 0.62 | 0.52 | 59/60 |
+
+Full JSON in `eval_results/embedder_compare.json` (regenerate with `python eval/embedder_compare.py`).
+
+**Reading:** `all-minilm` finds nothing over 0.75 for 57/60 queries — retrieval is genuinely weak, but this is not truncation: the corpus chunks are short (max 496 chars / avg 294), well inside the model's window. `nomic-embed-text` lifts the mean 0.56 → 0.72 and its weakest query (0.533) beats `all-minilm`'s weakest (0.209), but still leaves 62% of queries below the router's 0.75 floor. **Decision: keep `all-minilm`.** The one candidate that materially beats it is 768-dim (vs the `vectors.embedding` column's 384), so switching needs a migration + re-embed of the corpus — out of scope for the MVP fix. The honest state is: low top_score is a corpus-space property (query phrasing and chunk text share little surface), not an embedder artifact, and the router threshold stays at 0.75. Upgrade path: migrate `vectors.embedding` to `vector(768)` and re-embed the corpus with `nomic-embed-text`, then re-run this compare and `router_sweep`.
+
 ## Layout / storage
 
 | Table | Columns | Notes |
