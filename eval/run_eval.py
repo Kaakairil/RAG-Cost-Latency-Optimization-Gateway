@@ -69,19 +69,25 @@ def _percentile(values: list[float], q: float) -> float:
     return s[lo] + (s[hi] - s[lo]) * (idx - lo)
 
 
-def _run(rows, label: str, llm, subset: int | None, done: dict) -> dict:
+def _run(rows, label: str, llm, subset: int | None, done: dict, fresh: bool) -> dict:
     """Run remaining queries; `done` maps id -> row result (resume checkpoint).
 
     Returns the merged result. Judge (batch, large model) only evaluates newly
     generated answers; resumes keep their stored scores when present.
+
+    `fresh` is True only when starting from no checkpoint. The eval cache is
+    purged at the very start of a *fresh* run so hits are earned inside the
+    run; a resume never purges, so previously generated cache rows survive
+    (fix 0.4).
     """
     ns = settings.eval_namespace
     store = CacheStore()
-    db = SessionLocal()
-    try:
-        store.purge_namespace(CachePolicy.CACHE_KIND, ns, db)  # cache-only reset
-    finally:
-        db.close()
+    if fresh:
+        db = SessionLocal()
+        try:
+            store.purge_namespace(CachePolicy.CACHE_KIND, ns, db)  # cache-only reset
+        finally:
+            db.close()
 
     todo = [
         r for r in rows
@@ -257,7 +263,7 @@ def main() -> None:
     )
 
     llm = OllamaClient()
-    result = _run(rows, args.label, llm, args.subset, done)
+    result = _run(rows, args.label, llm, args.subset, done, fresh=not done)
 
     completed = sum(
         1
