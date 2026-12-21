@@ -94,11 +94,11 @@ def ask(query: str, llm, db, *, namespace: str | None = None, user_id: str | Non
         )
         raise
 
-    # 1. semantic-cache lookup (R1): find_similarity returns entry + score.
+    # 1. semantic-cache lookup (R1): find_similarity returns CacheHit + score.
     hit = store.find_similarity(query_vec, ns, db)
     if hit is not None:
         entry, sim = hit
-        store.hit(entry, db)
+        store.hit(entry.id, db)
         latency_ms = int((time.perf_counter() - t0) * 1000)
         log_request(
             db,
