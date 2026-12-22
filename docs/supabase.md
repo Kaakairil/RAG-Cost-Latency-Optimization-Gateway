@@ -8,14 +8,14 @@ Supabase provides the Postgres + pgvector backend. It is **external** to the com
 
 ## Schema
 
-Migrations: `0001_init.sql` (initial), `0002_eval_runs.sql` (eval + index swap).
+Migrations: `0001_init.sql` (initial), `0002_eval_runs.sql` (eval + index swap), `0005_rename_avg_latency.sql` (column rename).
 
 | Table | Purpose | Key columns |
 |---|---|---|
 | `requests` | one row per `/ask` | `route, fallback, cache_hit, cache_similarity, model, input/output_tokens, cost_usd, latency_ms, retrieval_ms, generation_ms, answer, user_id, namespace, created_at` |
 | `cache_entries` | cached answers | `query, answer, namespace, created_at, expires_at (TTL), hit_count` |
 | `vectors` | single vector store, `kind` discriminator | `kind ('corpus'\|'cache'), chunk_text, metadata (JSONB), embedding vector(384), entry_id FK→cache_entries, namespace` |
-| `eval_runs` | eval harness summary rows | `run_name, model_strategy ('baseline'\|'optimized'), totals, avg_latency_ms, router_decisions JSONB, fallback_applied_count` |
+| `eval_runs` | eval harness summary rows | `run_name, model_strategy ('baseline'\|'optimized'), totals, p50_latency_ms, router_decisions JSONB, fallback_applied_count` |
 
 Key design decisions:
 
