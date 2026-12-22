@@ -5,6 +5,10 @@ import httpx
 from gateway.config import settings
 from gateway.llm.base import LLMError, LLMOutput
 
+# One shared connection pool for the gateway's lifetime; every call gets the
+# same 60s socket timeout (fix 2.8). httpx.Client is thread-safe once created.
+_client = httpx.Client(timeout=60.0)
+
 
 def _parse(data: object) -> LLMOutput:
     """Validate an /api/chat response shape and extract text + token counts."""
@@ -54,11 +58,10 @@ class OllamaClient:
             },
         }
         try:
-            with httpx.Client(timeout=240.0) as client:
-                response = client.post(
-                    f"{settings.ollama_url}/api/chat",
-                    json=payload,
-                )
+            response = _client.post(
+                f"{settings.ollama_url}/api/chat",
+                json=payload,
+            )
         except httpx.HTTPError as exc:
             raise LLMError(f"ollama /api/chat request failed: {exc}") from exc
         if response.status_code != 200:
