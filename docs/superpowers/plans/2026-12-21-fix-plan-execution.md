@@ -179,11 +179,11 @@ Apply to live DB via MCP (name `drop_leftover_ivf_index`). Commit the SQL file, 
 - Consumes: `run_eval.py` checkpoint rows already carry `"failed": route=="failed"` and `avg_latency_ms` write at `_record_run`.
 - Produces: column `avg_latency_ms` → `p50_latency_ms` (accurate semantics; stores p50 measured, not "average"); final result JSON aggregates and rows exclude `failed` rows.
 
-- [ ] **Step 1: Write migration 0005** — `ALTER TABLE eval_runs RENAME COLUMN avg_latency_ms TO p50_latency_ms;` Apply to live DB via MCP.
-- [ ] **Step 2: Update `models.py`** — `EvalRun.p50_latency_ms = mapped_column(Numeric(8,2))`; update `_record_run` call.
-- [ ] **Step 3: Update `_record_run` + `_merge_result`** — keep p50 write; in `_merge_result`/final assembly, skip rows with `failed` truthy from per-arm sums and the `rows` list.
-- [ ] **Step 4: Verify** — `python -I eval/run_eval.py` on a tiny inline dataset (or a prior checkpoint) produces JSON whose failed rows are absent from aggregates.
-- [ ] **Step 5: Commit** — `0005_rename_avg_latency.sql`, `models.py`, `run_eval.py` — one commit each, push.
+- [x] **Step 1: Write migration 0005** — `ALTER TABLE eval_runs RENAME COLUMN avg_latency_ms TO p50_latency_ms;` Apply to live DB via MCP.
+- [x] **Step 2: Update `models.py`** — `EvalRun.p50_latency_ms = mapped_column(Numeric(8,2))`; update `_record_run` call.
+- [x] **Step 3: Update `_record_run` + `_merge_result`** — keep p50 write; in `_merge_result`/final assembly, skip rows with `failed` truthy from per-arm sums and the `rows` list.
+- [x] **Step 4: Verify** — `python -I eval/run_eval.py` on a tiny inline dataset (or a prior checkpoint) produces JSON whose failed rows are absent from aggregates.
+- [x] **Step 5: Commit** — `0005_rename_avg_latency.sql`, `models.py`, `run_eval.py` — one commit each, push.
 
 ## Task 6: Fix 1.4 + 1.5 — mixed_production workload flag + per-mechanism cost breakdown
 
