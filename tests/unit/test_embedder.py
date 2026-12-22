@@ -98,7 +98,7 @@ def test_httpx_post_maps_non_200_to_embed_error(monkeypatch):
         text = "internal error"
 
     monkeypatch.setattr(
-        "gateway.cache.embedder.httpx.post", lambda *args, **kwargs: FakeResponse()
+        "gateway.cache.embedder._client.post", lambda *args, **kwargs: FakeResponse()
     )
     with pytest.raises(EmbedError, match="500"):
         embedder._httpx_post({"model": "m", "input": ["a"]})

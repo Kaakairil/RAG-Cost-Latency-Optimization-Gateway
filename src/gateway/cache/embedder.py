@@ -10,6 +10,10 @@ import httpx
 
 from gateway.config import settings
 
+# One shared connection pool for the gateway's lifetime; every embed gets the
+# same 60s socket timeout (fix 2.8). httpx.Client is thread-safe once created.
+_client = httpx.Client(timeout=60.0)
+
 
 class EmbedError(Exception):
     """Raised when the Ollama embedding endpoint fails or responds badly."""
@@ -22,10 +26,9 @@ def _httpx_post(payload: dict) -> dict:
     HTTP, connection, or non-200 failure.
     """
     try:
-        response = httpx.post(
+        response = _client.post(
             f"{settings.ollama_url}/api/embed",
             json=payload,
-            timeout=240.0,
         )
     except httpx.HTTPError as exc:
         raise EmbedError(f"ollama /api/embed request failed: {exc}") from exc
