@@ -53,6 +53,12 @@ From `eval_results/optimized.json` (60 queries, 0 failures, fixed 13.6/13.7 beha
 - The flat ~7–111 s per-query latencies are dominated by CPU-only 8b generation, *not* by routing overhead.
 - Because ~all queries run 8b on local CPU, optimized p50 is slightly *above* baseline and p95 slightly *below* — essentially parity on this machine. See `docs/tradeoffs.md`.
 
+## Why the threshold stays at 0.75 (fix 1.3 — no sweep run)
+
+`eval/router_sweep.py` sweeps `ROUTER_MIN_RETRIEVAL_SCORE` across 0.55–0.8 by running the golden set through the real pipeline per threshold (route splits, cost, p95). It is **evidence-gated**: the Task 1 embedder verdict (`docs/cache.md`) measured all-minilm / nomic-embed-text / bge-m3 over the golden set and found **57–59 of 60 queries below the 0.75 floor under every embedder**. Low top_score is a corpus-space property (query phrasing and chunk text share little surface), not an embedder artifact — so there is no threshold value that routes more queries to small-model while the corpus is embedded with `all-minilm` at 384-dim. Lowering the default would reproduce the pre-fix 70% fallback / +69% cost bug (13.6/13.7 restore in tradeoffs.md).
+
+**Decision: accept 0.75, do not lower it.** The sweep is the tool for the recorded upgrade path: migrate `vectors.embedding` to `vector(768)`, re-embed the corpus with `nomic-embed-text` (the one candidate that materially raised mean top_score, 0.56 → 0.72), then run the sweep and move the default only if a measured point beats 0.75 on cost with fallback rate at/below the pre-fix baseline. Until then `ROUTER_MIN_RETRIEVAL_SCORE` stays 0.75 in `config.py` and `.env.example`.
+
 ## Knobs
 
 | Env var | Default | Meaning |
