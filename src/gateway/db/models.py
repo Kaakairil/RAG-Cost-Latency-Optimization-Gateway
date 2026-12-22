@@ -39,7 +39,7 @@ class EvalRun(Base):
     total_cost_usd: Mapped[float] = mapped_column(
         Numeric(10, 4), nullable=False, server_default=text("0")
     )
-    avg_latency_ms: Mapped[float] = mapped_column(
+    p50_latency_ms: Mapped[float] = mapped_column(
         Numeric(8, 2), nullable=False, server_default=text("0")
     )
     router_decisions: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
