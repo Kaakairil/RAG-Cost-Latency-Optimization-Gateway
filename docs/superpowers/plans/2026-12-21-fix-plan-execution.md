@@ -248,11 +248,11 @@ Apply to live DB via MCP (name `drop_leftover_ivf_index`). Commit the SQL file, 
 - Consumes: `routes_admin.py` `@router.post("/cache/invalidate")` prefix `/admin`, currently no auth.
 - Produces: invalidate requires a shared secret (`ADMIN_TOKEN`) via header, or the service binds 127.0.0.1. Documented in README.
 
-- [ ] **Step 1: Write failing test** — `tests/test_admin_auth.py`: POST `/admin/cache/invalidate` without token → 401; with token → 200/202.
-- [ ] **Step 2: Run to verify fail** — expected FAIL (currently 200 unauthenticated).
-- [ ] **Step 3: Add `ADMIN_TOKEN` to `config.py` Settings** + `.env.example`; guard the route — missing/mismatched `X-Admin-Token` header → 401.
-- [ ] **Step 4: Run test to verify pass** — `pytest tests/test_admin_auth.py -v` PASS.
-- [ ] **Step 5: Commit** — `config.py`, `routes_admin.py`, `.env.example`, `tests/test_admin_auth.py` — one commit each, push.
+- [x] **Step 1: Write failing test** — `tests/test_admin_auth.py`: POST `/admin/cache/invalidate` without token → 401; with token → 200/202.
+- [x] **Step 2: Run to verify fail** — expected FAIL (currently 200 unauthenticated).
+- [x] **Step 3: Add `ADMIN_TOKEN` to `config.py` Settings** + `.env.example`; guard the route — missing/mismatched `X-Admin-Token` header → 401.
+- [x] **Step 4: Run test to verify pass** — `pytest tests/test_admin_auth.py -v` PASS.
+- [x] **Step 5: Commit** — `config.py`, `routes_admin.py`, `.env.example`, `tests/test_admin_auth.py` — one commit each, push.
 
 ## Task 10: Fix 3.1–3.4 — docs + smoke test pass
 
