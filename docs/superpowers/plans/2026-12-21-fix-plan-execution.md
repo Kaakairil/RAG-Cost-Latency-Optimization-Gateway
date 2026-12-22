@@ -213,11 +213,11 @@ Apply to live DB via MCP (name `drop_leftover_ivf_index`). Commit the SQL file, 
 - Consumes: Task 1 embedder verdict, `router.heuristic.decide` (with word-boundary regex from Task 3).
 - Produces: `router_sweep.py` → across `router_min_retrieval_score` in 0.55–0.8, runs golden set through `decide` + `run_eval._run` and reports route splits (small/large%), cost delta, p95 latency. Only the value shown best moves the config default. **Do NOT run if Task 1 kept low top_score — then fix is "accept 0.75", not lower it.**
 
-- [ ] **Step 1: Write `eval/router_sweep.py`** — for each threshold in `[0.55, 0.6, 0.65, 0.7, 0.75, 0.8]`: set `settings.router_min_retrieval_score` override, run eval, record `{threshold, small_frac, large_frac, cost_usd, p95_ms}`.
-- [ ] **Step 2: Run it** (`python -I eval/router_sweep.py`, Ollama up). Print table.
-- [ ] **Step 3: Decide** — pick the threshold minimizing cost while keeping fallback rate at/below the pre-fix baseline. Update `config.py` default + `.env.example` only if it beats 0.75 on measured data; else keep 0.75.
-- [ ] **Step 4: Record in `docs/routing.md`** — sweep table, chosen threshold, why.
-- [ ] **Step 5: Commit** — `router_sweep.py`; `config.py`/`.env.example` (if changed); `docs/routing.md` — one commit each, push.
+- [x] **Step 1: Write `eval/router_sweep.py`** — for each threshold in `[0.55, 0.6, 0.65, 0.7, 0.75, 0.8]`: set `settings.router_min_retrieval_score` override, run eval, record `{threshold, small_frac, large_frac, cost_usd, p95_ms}`.
+- [x] **Step 2: Run it** (`python -I eval/router_sweep.py`, Ollama up). Print table.
+- [x] **Step 3: Decide** — pick the threshold minimizing cost while keeping fallback rate at/below the pre-fix baseline. Update `config.py` default + `.env.example` only if it beats 0.75 on measured data; else keep 0.75.
+- [x] **Step 4: Record in `docs/routing.md`** — sweep table, chosen threshold, why.
+- [x] **Step 5: Commit** — `router_sweep.py`; `config.py`/`.env.example` (if changed); `docs/routing.md` — one commit each, push.
 
 ## Task 8: Fix 2.4 + 2.8 — unify generate (refactor), shared httpx client + 60s timeout
 
