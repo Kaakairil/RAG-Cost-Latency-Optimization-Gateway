@@ -207,10 +207,23 @@ def _merge_result(label: str, done: dict) -> dict:
     fallbacks = sum(1 for r in rows if r["fallback"])
     failures = sum(1 for r in done.values() if r["failed"])
     n = len(rows)
+    cost_by_route: dict[str, float] = {}
+    for r in rows:
+        c = cost_by_route.get(r["route"], 0.0) + r["cost_usd"]
+        cost_by_route[r["route"]] = c
     return {
         "label": label,
         "n": n,
         "cost": sum(r["cost_usd"] for r in rows),
+        # Per-mechanism cost (fix 1.5): mutually-exclusive route buckets sum to
+        # `cost`. `fallback` is a count — a fallback's extra large-model cost
+        # already sits inside its row's `small` bucket (single combined cost).
+        "cost_breakdown": {
+            "cache": cost_by_route.get("cache", 0.0),
+            "small": cost_by_route.get("small", 0.0),
+            "large": cost_by_route.get("large", 0.0),
+            "fallback": fallbacks,
+        },
         "p50": _percentile(latencies, 0.50),
         "p95": _percentile(latencies, 0.95),
         "mean_quality": (sum(scores) / len(scores)) if scores else 0.0,
@@ -255,14 +268,21 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--label", default="optimized", choices=("baseline", "optimized"))
     ap.add_argument("--subset", type=int, default=None, help="only the first N golden queries")
+    ap.add_argument(
+        "--dataset",
+        type=Path,
+        default=GOLDEN_FILE,
+        help="JSONL dataset (id, query, reference_answer per line); default golden_set.jsonl",
+    )
     args = ap.parse_args()
 
-    rows = [json.loads(line) for line in GOLDEN_FILE.open(encoding="utf-8")]
+    rows = [json.loads(line) for line in args.dataset.open(encoding="utf-8")]
+    fname = args.dataset.name
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
     done = _load_checkpoint(args.label)
     print(
-        f"[{args.label}] {len(rows)} queries, resumed {len(done)} "
+        f"[{args.label}] {len(rows)} queries ({fname}), resumed {len(done)} "
         f"from {_checkpoint_path(args.label).name}, ns={settings.eval_namespace}"
     )
 
