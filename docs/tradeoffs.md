@@ -8,6 +8,15 @@ The gateway runs **entirely on local Ollama** — the execution cost is 0: no AP
 
 Consequence: **every "cost" number in the eval is a notional price, not money spent.** Actual Ollama spend is **$0**. The honest statement is: *evaluated at published vendor prices; actual local execution is free.* Cache hits are billed at $0 by construction.
 
+## Cost breakdown and mixed workloads (`run_eval.py --dataset`)
+
+`eval/run_eval.py` now takes `--dataset <file.jsonl>` (default `eval/golden_set.jsonl`) so an alternate mixed workload — origins + paraphrases + unrelated queries, the shape of production traffic — can be measured against the same two arms. Each result JSON carries a `cost_breakdown` map alongside `cost`:
+
+- `cache`, `small`, `large` — mutually exclusive buckets keyed by the row's route; these sum exactly to `cost`.
+- `fallback` — a **count** of fallbacks, not a dollar figure: a fallback's extra large-model re-generation cost already sits inside that row's `small` bucket (the row records one combined `cost_usd` from `routes_ask`), so counting it again as a cost would double-count against `cost`.
+
+The fixed golden-set numbers below are the novel-question workload only — cheap small-path and cache mechanisms fire thinly there (see Limitations 2–3). A mixed dataset exercises them, and the per-mechanism breakdown attributes the saving to the specific mechanism that earned it.
+
 ## G1/G2 not met on this run, G3 a wash — because the router correctly stays on the large model
 
 Fixed-code re-run (2026-12-19, 0 failures, all 60 judged in both arms):
