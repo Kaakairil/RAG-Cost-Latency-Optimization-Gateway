@@ -168,7 +168,7 @@ def _run(rows, label: str, llm, subset: int | None, done: dict, fresh: bool) -> 
         _write_checkpoint(label, done)
         print(f"  judged {len(new_ids)} in {time.perf_counter()-t_j:.1f}s")
 
-    return _merge_result(label, done, n)
+    return _merge_result(label, done)
 
 
 def _checkpoint_path(label: str) -> Path:
@@ -193,15 +193,20 @@ def _load_checkpoint(label: str) -> dict:
     return json.loads(p.read_text(encoding="utf-8"))
 
 
-def _merge_result(label: str, done: dict, n: int) -> dict:
+def _merge_result(label: str, done: dict) -> dict:
+    # Failed rows (route == "failed") are transient DB/network errors, not
+    # product behavior — exclude them from every aggregate and from the rows
+    # list below, but still report the count in `failures`.
     rows = list(done.values())
+    rows = [r for r in rows if not r["failed"]]
     latencies = [r["latency_ms"] for r in rows]
     scores = [r["score"] for r in rows if r.get("score") is not None]
     route_counts: dict[str, int] = {}
     for r in rows:
         route_counts[r["route"]] = route_counts.get(r["route"], 0) + 1
     fallbacks = sum(1 for r in rows if r["fallback"])
-    failures = sum(1 for r in rows if r["failed"])
+    failures = sum(1 for r in done.values() if r["failed"])
+    n = len(rows)
     return {
         "label": label,
         "n": n,
@@ -239,9 +244,8 @@ def _record_run(label: str, result: dict, db) -> None:
             total_input_tokens=result["input_tokens"],
             total_output_tokens=result["output_tokens"],
             total_cost_usd=result["cost"],
-            avg_latency_ms=result["p50"],
-            router_decisions=result["route_counts"] if label == "optimized" else None,
-            fallback_applied_count=round(result["fallback_rate"] * result["n"]),
+            p50_latency_ms=result["p50"],
+            router_decisions=result["route_counts"] if label == "optimized" else None,            fallback_applied_count=round(result["fallback_rate"] * result["n"]),
         )
     )
     db.commit()
@@ -287,6 +291,7 @@ def main() -> None:
             "output_tokens": rec.get("output_tokens", 0),
         }
         for rid, rec in done.items()
+        if not rec["failed"]
     }
     (RESULTS_DIR / f"{args.label}.json").write_text(
         json.dumps(result, indent=2) + "\n", encoding="utf-8"
