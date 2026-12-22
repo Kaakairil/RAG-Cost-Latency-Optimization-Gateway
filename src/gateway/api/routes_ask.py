@@ -27,7 +27,7 @@ from gateway.llm.base import LLMError
 from gateway.llm.ollama_client import OllamaClient
 from gateway.observability.cost import compute_cost
 from gateway.observability.logger import log_request
-from gateway.rag.generator import INSTRUCTION
+from gateway.rag.generator import generate
 from gateway.rag.retriever import retrieve
 from gateway.router.fallback import confidence, should_fallback
 from gateway.router.heuristic import decide
@@ -220,16 +220,3 @@ def ask(query: str, llm, db, *, namespace: str | None = None, user_id: str | Non
             "output_tokens": out.output_tokens,
         },
     }
-
-
-def generate(llm, prompt: str, context: str, model: str):
-    """Ground `prompt` and call the LLM with the spec's fixed sampling params."""
-    return llm.generate(
-        prompt,
-        f"{INSTRUCTION}\nContext:\n{context}",
-        model,
-        temperature=0.0,
-        seed=42,
-        top_p=0.9,
-        top_k=40,
-    )
