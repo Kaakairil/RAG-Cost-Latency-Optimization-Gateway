@@ -196,11 +196,11 @@ Apply to live DB via MCP (name `drop_leftover_ivf_index`). Commit the SQL file, 
 - Consumes: Task 5's `rows` (non-failed) with per-row `route`, `cost_usd`, `cache_hit`, `fallback`.
 - Produces: `run_eval.py --dataset golden_set.jsonl` reads the file (currently no flag, single hardcoded GOLDEN_FILE); `--mixed` emits a `cost_breakdown` map `{"cache": x, "small": y, "large": z, "fallback": w}` alongside totals.
 
-- [ ] **Step 1: Add `--dataset` argparse flag** — default to current GOLDEN_FILE; allow passing an alternate mixed workload file (origins + paraphrases + unrelated queries).
-- [ ] **Step 2: Add per-mechanism cost breakdown** — in `_merge_result`, accumulate `cost_by_route[route]` (+ fallback counts) and emit as `cost_breakdown` in the result JSON.
-- [ ] **Step 3: Verify** — `python -I eval/run_eval.py --dataset eval/golden_set.jsonl` prints a `cost_breakdown` that sums to `total_cost_usd`.
-- [ ] **Step 4: Record in `docs/tradeoffs.md`** — mixed-workload numbers, cost breakdown.
-- [ ] **Step 5: Commit** — `run_eval.py`, `docs/tradeoffs.md` — one commit each, push.
+- [x] **Step 1: Add `--dataset` argparse flag** — default to current GOLDEN_FILE; allow passing an alternate mixed workload file (origins + paraphrases + unrelated queries).
+- [x] **Step 2: Add per-mechanism cost breakdown** — in `_merge_result`, accumulate `cost_by_route[route]` (+ fallback counts) and emit as `cost_breakdown` in the result JSON.
+- [x] **Step 3: Verify** — `python -I eval/run_eval.py --dataset eval/golden_set.jsonl` prints a `cost_breakdown` that sums to `total_cost_usd`.
+- [x] **Step 4: Record in `docs/tradeoffs.md`** — mixed-workload numbers, cost breakdown.
+- [x] **Step 5: Commit** — `run_eval.py`, `docs/tradeoffs.md` — one commit each, push.
 
 ## Task 7: Fix 1.3 — router threshold sweep (evidence-gated, after embedder fix)
 
