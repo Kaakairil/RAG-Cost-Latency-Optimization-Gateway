@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     eval_judge_model: str = "qwen3:8b"
     eval_namespace: str = "eval"
 
+    # Admin
+    admin_token: str = ""
+
     @field_validator("cache_sim_threshold")
     @classmethod
     def _validate_threshold(cls, v: float) -> float:
