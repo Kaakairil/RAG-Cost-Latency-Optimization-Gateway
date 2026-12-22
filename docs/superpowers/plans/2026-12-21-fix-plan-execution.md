@@ -231,11 +231,11 @@ Apply to live DB via MCP (name `drop_leftover_ivf_index`). Commit the SQL file, 
 - Consumes: `OllamaClient.generate(prompt, context, model)` (defaults temp 0/seed 42/top_p .9/top_k 40).
 - Produces: single generate path; one shared `httpx.Client` per module; timeouts 60s. No correctness change (2.4) — verified the wrapper duplicated defaults.
 
-- [ ] **Step 1: Open a module-level `httpx.Client` in `ollama_client.py`** — replace `with httpx.Client(timeout=240.0)` per-call with one shared client, `timeout=60.0`.
-- [ ] **Step 2: Same in `embedder.py`** — module-level shared client, `timeout=60.0`; keep `_httpx_post` monkeypatch-able signature.
-- [ ] **Step 3: Delete `routes_ask.py:218-228` wrapper** — `generate()` in `routes_ask`; make `routes_ask` call `llm.generate(prompt, context, model)` (the `rag/generator.py` decorator path) directly.
-- [ ] **Step 4: Verify** — `make test` (unit, MockClient) passes; smoke `/ask` returns 200. No behavior change.
-- [ ] **Step 5: Commit** — `ollama_client.py`, `embedder.py`, `routes_ask.py`/`generator.py` — one commit each, push.
+- [x] **Step 1: Open a module-level `httpx.Client` in `ollama_client.py`** — replace `with httpx.Client(timeout=240.0)` per-call with one shared client, `timeout=60.0`.
+- [x] **Step 2: Same in `embedder.py`** — module-level shared client, `timeout=60.0`; keep `_httpx_post` monkeypatch-able signature.
+- [x] **Step 3: Delete `routes_ask.py:218-228` wrapper** — `generate()` in `routes_ask`; make `routes_ask` call `llm.generate(prompt, context, model)` (the `rag/generator.py` decorator path) directly.
+- [x] **Step 4: Verify** — `make test` (unit, MockClient) passes; smoke `/ask` returns 200. No behavior change.
+- [x] **Step 5: Commit** — `ollama_client.py`, `embedder.py`, `routes_ask.py`/`generator.py` — one commit each, push.
 
 ## Task 9: Fix 2.7 — admin cache-invalidate auth / bind
 
