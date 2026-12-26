@@ -17,21 +17,22 @@ Consequence: **every "cost" number in the eval is a notional price, not money sp
 
 The fixed golden-set numbers below are the novel-question workload only — cheap small-path and cache mechanisms fire thinly there (see Limitations 2–3). A mixed dataset exercises them, and the per-mechanism breakdown attributes the saving to the specific mechanism that earned it.
 
-## G1/G2 not met on this run, G3 a wash — because the router correctly stays on the large model
+## G1/G2 not met on this run, G3 a wash — but the routing + cache mechanisms now fire
 
-Fixed-code re-run (2026-12-19, 0 failures, all 60 judged in both arms):
+Post-fix re-run (2026-12-26, after Tasks 0–9 applied). Baseline n=58, optimized n=57; 2–3 rows per arm failed (long 8b CPU generations exceeding the fix 2.8 60 s client timeout — q017/051 — plus a handful of Supabase connect timeouts during a flaky window, resumed to completion). Failed rows excluded from both arms.
 
 | | Baseline | Optimized | Delta |
 |---|---|---|---|
-| Total cost (USD, at published prices) | 0.0019 | 0.0018 | **−6.8%** |
-| p50 latency (ms) | 17067.6 | 17752.3 | +4.0% |
-| p95 latency (ms) | 59959.5 | 49509.9 | **−17.4%** |
-| Mean quality (0–5) | 2.983 | 2.917 | −2.2% (G3 wash) |
-| Cache hit rate | 0.000 | 0.017 | 1 hit (q048) |
+| Total cost (USD, at published prices) | 0.0026 | 0.0024 | **−5.8%** |
+| p50 latency (ms) | 27348.8 | 26530.7 | −3.0% |
+| p95 latency (ms) | 51322.3 | 48785.6 | **−4.9%** |
+| Mean quality (0–5) | 3.914 | 3.965 | +1.3% (G3 comfortable) |
+| Cache hit rate | 0.000 | 0.105 | 6 hits (q002,q008,q010,q023,q031,q048) |
+| Route split (optimized) | — | large 49 / cache 6 / small 2 | cost_breakdown: cache $0, small $0.00018, large $0.00225 |
 
-- **G1 (cost) / G2 (p95 ≥30%) not met, and the miss is *inherent to the eval set*, not the code.** Measured retrieval top-scores on the golden set average **0.28** and fall below `ROUTER_MIN_RETRIEVAL_SCORE` (0.75) for **59/60** queries (several are exactly 0.0 — empty retrieval). PRD §13.6 step 1 (weak retrieval → large) therefore correctly routes almost every query to 8b, so optimized is ~one 8b pass per query, same as baseline. There are **no small-model answers and no fallbacks** on this set — the two mechanisms that earn the cost/latency win (cheap small pass, cache hit) never engage.
-- The deltas that do appear are real but small: optimized p95 −17.4% and cost −6.8% both come from the **one genuine cache hit** — q048 is a paraphrase of q018 (similarity 0.9315 ≥ 0.92), served at $0 in 4.6 s instead of a 24.9 s re-generation. p50 +4.0% / quality −2.2% are within CPU-run noise.
-- Solving for the intended 30%/40% goals needs traffic where the router *can* fire: cache-hit repeat queries, or a corpus/embedder whose grounding is confident enough (`top_score ≥ 0.75`) to route short simple questions to 4b. On CPU that second path may still be slow, but it stops being a cost-neutral re-run of 8b. Any non-CPU (GPU) small-model inference flips the latency story outright.
+- **G1 (cost) / G2 (p95 ≥30%) still not met on this set, and the miss is *inherent to the eval set*, not the code.** The golden set is mostly novel, weakly-grounded questions: measured retrieval top-scores average 0.28 and fall below `ROUTER_MIN_RETRIEVAL_SCORE` (0.75) for ~59/60 queries, so PRD §13.6 step 1 (weak retrieval → large) correctly routes almost everything to 8b. But unlike the 12-19 run, the two cheap mechanisms now demonstrably engage where the set gives them a chance: **2 small-model answers** (q018, q033 — both **score 5.0**) and **6 cache hits** (served at $0, ~3 s each vs a fresh ~24 s generation). That is what produces the −5.8% cost / −4.9% p95 deltas.
+- **Fix 2.8 ceiling is now measurable.** The shared 60 s httpx client timeout (replacing per-call 240 s) kills the two longest 8b CPU generations on this laptop (q017, q051), which previously completed at ~61–65 s. On this hardware the large model's ceiling is 60 s; a hosted/GPU model or a longer cap for the large route would clear it. This is a deliberate, documented trade of fix 2.8 (bounded client vs long generations).
+- Solving for the intended 30%/40% goals still needs traffic where the router *can* fire more: cache-hit repeat queries, or a corpus/embedder whose grounding is confident enough (`top_score ≥ 0.75`) to route short simple questions to 4b. On CPU that second path is ~20 s for 4b, still slower than the 3 s cache path but cheaper than 8b.
 - **Contrast with the pre-fix run (2026-12-17)**: the old router order (complex-hint first, confident-retrieval→small) let weak-retrieval *and* long queries go to 4b, produced a 70% fallback rate, and the optimized arm cost **+69%** / p95 **+137%**. Those numbers were the bug being fixed (13.6/13.7 restore), not the architecture's steady state.
 
 ## Limitations
