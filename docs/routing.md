@@ -40,18 +40,19 @@ The gateway keeps cost and latency low by answering many questions with the smal
 
 ## Measured behavior on the golden set (local CPU)
 
-From `eval_results/optimized.json` (60 queries, 0 failures, fixed 13.6/13.7 behavior):
+From `eval_results/optimized.json` (60 queries, 3 failed rows — q017/q051 Ollama >60 s timeouts, q021 Supabase connect timeout — excluded; fixed 13.6/13.7 behavior):
 
 | Route | Count | Median latency | note |
 |---|---|---|---|
-| large | 59 | 21.7 s | weak retrieval (<0.75) or long/complex queries |
-| cache | 1 | 4.6 s | q048 paraphrase hit on q018's cached answer, $0 |
+| large | 49 | ~26 s | weak retrieval (<0.75) or long/complex queries |
+| cache | 6 | ~3.2 s | q002, q008, q010, q023, q031, q048 — served at $0, see `docs/cache.md` |
+| small | 2 | ~25 s | **q018, q033 — both judge **5.0****, see below |
 
-- Small route count is **0**: measured retrieval top-score on the golden set averages **0.28** and is below 0.75 for 59/60 queries (a few are exactly 0.0 — empty retrieval). So PRD §13.6 step 1 correctly routes almost everything to the large model. The small model + fallback gate stays dormant on this eval set, not because it's broken but because the corpus grounding is weak here.
-- Fallback rate 0 — no small-model answers were produced, so nothing needed escalation. The gate is unit-tested against weak answers (`tests/unit/test_fallback.py`).
-- The cache fired once legitimately: q048 is a paraphrase of q018; similarity 0.9315 ≥ 0.92 threshold → answered at $0 in 4.6 s vs the 24.9 s original generation.
-- The flat ~7–111 s per-query latencies are dominated by CPU-only 8b generation, *not* by routing overhead.
-- Because ~all queries run 8b on local CPU, optimized p50 is slightly *above* baseline and p95 slightly *below* — essentially parity on this machine. See `docs/tradeoffs.md`.
+- The small model still barely engages: measured retrieval top-score on the golden set averages **0.28** and is below 0.75 for ~59/60 queries (a few are exactly 0.0 — empty retrieval). So PRD §13.6 step 1 correctly routes almost everything to the large model. But this run had **2 legitimate small-model answers** — q018 (21.9 s, $0.000086, score **5.0**) and q033 (28.6 s, $0.000090, score **5.0**): short, confident-retrieval questions that cleared the floor and produced top-quality answers at 4b cost. That is the routing mechanism working, not a dormant path.
+- Fallback rate **0** — the two small answers both scored high enough that no escalation fired. The gate is unit-tested against weak answers (`tests/unit/test_fallback.py`) and smoke-tested end-to-end.
+- The cache fired 6 times (q002, q008, q010, q023, q031, q048) at **$0 in ~3.1–3.5 s** vs a fresh ~24 s generation. q048 is a paraphrase of q018; similarity 0.9315 ≥ 0.92 threshold.
+- The flat ~7–111 s per-query latencies are dominated by CPU-only 8b generation, *not* by routing overhead. Fix 2.8's 60 s client cap kills the two longest 8b generations (q017, q051), a documented ceiling — see `docs/tradeoffs.md`.
+- With the cheap mechanisms active, the optimized arm now shows −5.8% cost, −4.9% p95, +1.3% quality over baseline on the shared query set. See `docs/tradeoffs.md`.
 
 ## Why the threshold stays at 0.75 (fix 1.3 — no sweep run)
 
