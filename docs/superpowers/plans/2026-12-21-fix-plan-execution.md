@@ -264,9 +264,9 @@ Apply to live DB via MCP (name `drop_leftover_ivf_index`). Commit the SQL file, 
 - Consumes: all Tasks 0–9 results.
 - Produces: docs state the post-fix measured numbers (fallback %, cost delta, hit rate, threshold, embedder verdict); smoke test covers at least one fixed behavior end-to-end.
 
-- [ ] **Step 1: Re-run eval to post-fix numbers** — full golden eval, baseline vs optimized (Ollama up). Capture: total/normalized cost, p50/p95 latency, fallback %, cache hit rate, route split, cost_breakdown.
-- [ ] **Step 2: Update docs** — README + tradeoffs + cache + routing with the post-fix numbers; record the embedder verdict and the accepted-low-top_score note.
-- [ ] **Step 3: Extend `tests/test_smoke.py`** — one smoke assertion per Task 0/3/9 fix (route=error → 503; word-boundary routing; admin token required). Run `make test` — all pass.
+- [x] **Step 1: Re-run eval to post-fix numbers** — full golden eval, baseline vs optimized (Ollama up). Capture: total/normalized cost, p50/p95 latency, fallback %, cache hit rate, route split, cost_breakdown.
+- [x] **Step 2: Update docs** — README + tradeoffs + cache + routing with the post-fix numbers; record the embedder verdict and the accepted-low-top_score note.
+- [x] **Step 3: Extend `tests/test_smoke.py`** — one smoke assertion per Task 0/3/9 fix (route=error → 503; word-boundary routing; admin token required). Run `make test` — all pass.
 - [ ] **Step 4: Commit** — one commit per doc file + one for `tests/test_smoke.py`; push each.
 
 ## Self-review notes
