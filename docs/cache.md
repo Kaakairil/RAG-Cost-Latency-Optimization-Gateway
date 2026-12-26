@@ -43,10 +43,10 @@ Full per-threshold JSON in `eval_results/sweep.json` (regenerate with `python ev
 
 ## What the cache actually catches
 
-The eval set is mostly novel questions, so measured cache hit rate in `eval_results/report.md` is 0.000 baseline / 0.017 optimized. The honest claim:
+The eval set is mostly novel questions, so measured cache hit rate in `eval_results/report.md` is 0.000 baseline / **0.105 optimized** (6 of 57 completed optimized rows). The honest claim:
 
 - **Exact / near-exact repeats:** served from cache (the primary use case; a user re-asking the same or lightly-edited question never pays for a second generation).
-- **Hand-written, meaning-preserving paraphrases:** mostly *not* served at 0.92 with this small embedder — they sit below the threshold. On the golden set one paraphrase did clear it: q048 around q018 (sim 0.9315), served at $0 in 4.6 s and the only cache hit of the run.
+- **Hand-written, meaning-preserving paraphrases:** mostly *not* served at 0.92 with this small embedder — they sit below the threshold. On the post-fix run 6 queries did clear it — q002, q008, q010, q023, q031, q048 — each served at **$0 in ~3.1–3.5 s** (vs a fresh ~24 s generation) with mean judge score 3.7, including q048 (sim 0.9315 vs a cached origin, score 5.0). This is the first golden-set run where the cache fired more than once.
 
 Cache TTL default `CACHE_TTL_SECONDS=86400` (24h). To lift hit rate on paraphrase-y traffic, future work is a finer-tuned embedder, a trainable threshold per namespace, or a two-tier lookup (exact-first + semantic).
 
