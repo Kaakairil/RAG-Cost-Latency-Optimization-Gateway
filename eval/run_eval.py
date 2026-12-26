@@ -155,18 +155,24 @@ def _run(rows, label: str, llm, subset: int | None, done: dict, fresh: bool) -> 
         _write_checkpoint(label, done)
         print(f"  {row['id']}: {route:6s} {elapsed_ms/1000:6.1f}s ({len(done)}/{n})")
 
-    # Judge only this run's new answers, in batch (one LLM load). Judges are
-    # scored with the stored large model and excluded from latency percentiles.
-    new_ids = [row["id"] for row in todo]
-    if new_ids:
+    # Judge every row that has an answer but no stored score — both this run's
+    # new answers and any carryover from a killed previous run whose answers
+    # were generated but never judged (the resume path re-judges them, so a
+    # run interrupted before judging still completes on the next resume).
+    # Judging is one LLM load, batched; judges use the stored large model and
+    # are excluded from latency percentiles.
+    unjudged = [
+        rid for rid, res in done.items()
+        if not res["failed"] and res.get("score") is None and res.get("answer") != "<no answer>"
+    ]
+    if unjudged:
         t_j = time.perf_counter()
-        for rid in new_ids:
+        for rid in unjudged:
             res = done[rid]
-            if res.get("score") is None:
-                score, _raw = judge_answer(res["query"], res["reference_answer"], res["answer"], llm)
-                res["score"] = score
+            score, _raw = judge_answer(res["query"], res["reference_answer"], res["answer"], llm)
+            res["score"] = score
         _write_checkpoint(label, done)
-        print(f"  judged {len(new_ids)} in {time.perf_counter()-t_j:.1f}s")
+        print(f"  judged {len(unjudged)} in {time.perf_counter()-t_j:.1f}s")
 
     return _merge_result(label, done)
 
@@ -318,7 +324,10 @@ def main() -> None:
     )
     db = SessionLocal()
     try:
-        _record_run(args.label, result, db)
+        try:
+            _record_run(args.label, result, db)
+        except Exception as exc:  # noqa: BLE001 — DB must not lose a completed local result
+            print(f"  warn: could not record eval_runs row for {args.label}: {exc!r}")
     finally:
         db.close()
     _checkpoint_path(args.label).unlink(missing_ok=True)
