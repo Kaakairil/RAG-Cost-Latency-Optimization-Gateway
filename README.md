@@ -60,30 +60,33 @@ python -m eval.run_eval --label optimized     # cache + router + fallback
 
 The eval harness runs the 60-question golden set (`eval/golden_set.jsonl`) through baseline and optimized arms, measuring cost at published vendor prices, p50/p95 latency, and LLM-as-judge quality (qwen3:8b, excluded from p95). See `eval/run_eval.py`. Threshold tuning for the cache: `eval/threshold_sweep.py` → [`docs/cache.md`](docs/cache.md).
 
-## Results (golden set, 60 queries, local CPU — 2026-12-19)
+## Results (golden set, 60 queries, local CPU — 2026-12-26)
 
-Fixed 13.6/13.7 router + fallback, 0 failures, all 60 judged in both arms.
+Post-fix rerun (Tasks 0–9 applied, including fixes 2.4/2.8/2.7). Baseline n=58 (2 rows failed: q017/q051 — 8b CPU generations >60 s hitting the fix 2.8 client timeout), optimized n=57 (3 failed incl. q051). Failure rows are DB-connect timeouts during a flaky Supabase window plus the deterministic Ollama cap; both arms compared on their completed rows.
 
 | Metric | Baseline | Optimized | Delta |
 |---|---|---|---|
-| Total cost (USD, at published vendor prices) | 0.0019 | 0.0018 | **−6.8%** |
-| p50 latency (ms) | 17067.6 | 17752.3 | +4.0% |
-| p95 latency (ms) | 59959.5 | 49509.9 | **−17.4%** |
-| Mean quality (0–5, LLM-as-judge) | 2.983 | 2.917 | −2.2% |
-| Cache hit rate | 0.000 | 0.017 | 1 hit (q048) |
+| Total cost (USD, at published vendor prices) | 0.0026 | 0.0024 | **−5.8%** |
+| p50 latency (ms) | 27348.8 | 26530.7 | −3.0% |
+| p95 latency (ms) | 51322.3 | 48785.6 | **−4.9%** |
+| Mean quality (0–5, LLM-as-judge) | 3.914 | 3.965 | +1.3% |
+| Cache hit rate | 0.000 | 0.105 | 6 cache hits |
 
-0 rows failed. Full breakdown: `eval_results/report.md`, `eval_results/baseline.json`, `eval_results/optimized.json`. Costs are the managed-API-equivalent of the local models at published vendor prices (arithmetic in `docs/tradeoffs.md`); actual Ollama spend is $0 for both arms.
+Full breakdown: `eval_results/report.md`, `eval_results/baseline.json`, `eval_results/optimized.json`. Costs are the managed-API-equivalent of the local models at published vendor prices (arithmetic in `docs/tradeoffs.md`); actual Ollama spend is $0 for both arms.
 
 Honest summary against goals (details in [`docs/tradeoffs.md`](docs/tradeoffs.md)):
 
-- **G3 quality is a wash** — optimized scored −2.2% (2.983 → 2.917) on the judge, within run-to-run noise of the 95%-of-baseline goal.
-- **G1 cost / G2 latency are latency-noise level, not met — because the router correctly refuses to use the small model here.** Measured retrieval top-scores on the golden set average 0.28 and sit below 0.75 for 59/60 queries, so PRD §13.6's weak-retrieval guard sends nearly everything to 8b. No small-model answers → no fallback → the cost/latency win of routing never engages on this set. Both arms are one 8b pass except one genuine cache hit (q048, sim 0.9315, $0, 4.6 s). The optimized p95 is −17.4% vs baseline and cost −6.8%, but the mechanisms that *actually* deliver ≥30%/≥40% — cache hits and confident-retrieval small routing — need a corpus or threshold setup where the router can fire. With cache-hit traffic and any non-CPU inference these flip; see the tradeoffs doc for the bounds of this claim.
+- **For the first time, the routing + cache mechanisms fire on the golden set**: 2 small-model answers (q018, q033 — both scored **5.0**) and **6 cache hits** (q002, q008, q010, q023, q031, q048, all $-0, ~3 s). This is a direct consequence of the post-fix order: cache lookup, and the couple of queries whose retrieval cleared the 0.75 floor, now actually get served cheaply instead of always being re-run on 8b.
+- **G1 cost / G2 p95 still not met (≥40% / ≥30%) — same eval-set reason as before, now sharper.** Most golden queries are novel and weakly-grounded (`top_score < 0.75`), so `decide` correctly sends them to 8b; the small+fallback path engages only where the corpus grounds the question. The mechanism-level deltas that now appear (−5.8% cost, −4.9% p95) come from those cache hits and 2 small answers, not from routing the bulk. The ≥30/40% goals need cache-hit-heavy or confidently-grounded traffic — see `docs/tradeoffs.md` for the bounds.
+- **New post-fix finding**: fix 2.8's shared 60 s httpx client timeout kills the longest 8b CPU generations (q017, q051) that previously took up to ~240 s. On this laptop that's a real latency ceiling for the large model; it does not affect correctness of served answers.
+- **G3 quality is a wash** — optimized scored +1.3% (3.914 → 3.965), comfortably at baseline.
 
 ## Limitations
 
 - **Self-eval confound**: the judge (qwen3:8b) is the same family that generates large-model answers; deltas partly reflect judge preference, not user-facing quality.
-- **Cache rarely fires on the eval set**: the golden set is mostly novel questions, so the cache engaged once (q048 ↔ q018 paraphrase, sim 0.9315). Exact/near-exact repeat traffic is where the cache wins; threshold calibration in `docs/cache.md`.
-- **Local-CPU-only latency**: p50/p95 are laptop-CPU numbers, not representative of any hosted tier.
+- **Cache still fires thinly**: the golden set is mostly novel questions; the cache engaged 6 times (default `CACHE_SIM_THRESHOLD=0.92`, q048 plus five near-exact repeats), all $-0 and ~3 s. Exact/near-exact repeat traffic is where the cache wins; threshold calibration in `docs/cache.md`.
+- **Supabase flakiness during this run**: a ~50-min window of periodic connect timeouts (21 s each) dropped rows in both arms; the run was resumed to completion and failed rows excluded. `run_eval.py` now records results locally regardless of DB state and retries failed rows on resume.
+- **Local-CPU-only latency**: p50/p95 are laptop-CPU numbers, not representative of any hosted tier. Fix 2.8's 60 s client cap also bounds the longest 8b CPU generations.
 - Small golden set (60), one run, no variance beyond retries.
 
 ## Repo layout
