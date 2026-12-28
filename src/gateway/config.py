@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     embed_model: str = "all-minilm"
     llm_small_model: str = "qwen3:4b-instruct"
     llm_large_model: str = "qwen3:8b"
+    # Per-generation client timeout. CPU-only 8B runs at ~1.5 tok/s, so a
+    # long grounded answer can need >60 s; an answer beats a 503.
+    llm_timeout_s: float = 120.0
 
     # Semantic cache
     cache_sim_threshold: float = 0.92
