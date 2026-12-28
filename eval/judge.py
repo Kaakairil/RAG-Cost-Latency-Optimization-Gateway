@@ -44,7 +44,9 @@ reference: 0 = unrelated or wrong, 3 = partially correct, 5 = fully correct
 and complete. Reply with only a single number, nothing else."""
 
 
-def judge_answer(query: str, reference: str, generated: str, llm, *, model: str | None = None) -> tuple[float | None, str]:
+def judge_answer(
+    query: str, reference: str, generated: str, llm, *, model: str | None = None
+) -> tuple[float | None, str]:
     """Score ``generated`` against ``reference``. Returns (score, raw_judge_text).
 
     A judge failure (LLM error or unparseable reply) yields (None, raw) — the
