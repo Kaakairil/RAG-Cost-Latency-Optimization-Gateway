@@ -21,11 +21,13 @@ Golden reference answers trace to those chunks (Task 12 authored pages).
 Per-query latency excludes the judge call: the judge is a measurement
 instrument, not part of the product path (plan: judge excluded from p95).
 
-Writes `eval_results/{label}.json` and an `eval_runs` row. 240s per request
-is enforced by the LLM client's own httpx timeout. A checkpoint
-(`eval_results/{label}.json.part`) is written after every query; a re-run
-resumes from it AND re-attempts rows that failed (transient DB/network
-errors), so the run converges to `n` completed under normal operation.
+Writes `eval_results/{label}.json` and an `eval_runs` row. Each generation is
+bounded by the LLM client's timeout (`LLM_TIMEOUT_S`). Transient DB errors are
+retried in-process (MAX_ATTEMPTS); other failures mark the row failed. A
+checkpoint (`eval_results/{label}.json.part`) is written after every query; a
+re-run resumes from it and re-attempts failed rows. The result is finalized
+once every row is judged or failed — failed rows are reported in `failures`
+and excluded from aggregates, so one deterministic timeout cannot block it.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ from pathlib import Path
 
 from eval.judge import judge_answer
 from eval.render_report import render_report
+from sqlalchemy.exc import DBAPIError
 
 from gateway.api.routes_ask import ask as routes_ask
 from gateway.cache.policy import CachePolicy
@@ -52,7 +55,7 @@ ROOT = Path(__file__).resolve().parent.parent
 RESULTS_DIR = ROOT / "eval_results"
 GOLDEN_FILE = Path(__file__).resolve().parent / "golden_set.jsonl"
 
-FAILED_LATENCY_MS = 240.0 * 1000.0  # failed query penalized at the 240s request cap
+FAILED_LATENCY_MS = 240.0 * 1000.0  # sentinel stored on failed rows (excluded from aggregates)
 MAX_ATTEMPTS = 4  # transient DB/network errors retried in-process before giving up
 RETRY_BACKOFF_S = 5.0
 
@@ -68,6 +71,69 @@ def _percentile(values: list[float], q: float) -> float:
     if lo == hi:
         return s[lo]
     return s[lo] + (s[hi] - s[lo]) * (idx - lo)
+
+
+def _answer_once(row: dict, label: str, llm, ns: str) -> dict:
+    """One attempt at one golden query through the chosen arm."""
+    db = SessionLocal()  # fresh session per attempt: a dropped connection
+    # (pooler idle timeout, network blip) must not poison later queries.
+    try:
+        if label == "baseline":
+            res = pipeline_ask(row["query"], llm, db, ns=ns)
+            return {
+                "answer": res.answer,
+                "cost_usd": compute_cost(
+                    res.model, res.output.input_tokens, res.output.output_tokens
+                ),
+                "route": "large",
+                "fallback": False,
+                "input_tokens": res.output.input_tokens,
+                "output_tokens": res.output.output_tokens,
+            }
+        out = routes_ask(row["query"], llm, db, namespace=ns, user_id="eval")
+        meta = out["meta"]
+        return {
+            "answer": out["answer"],
+            "cost_usd": meta["cost_usd"],
+            "route": meta["route"],
+            "fallback": meta["fallback"],
+            "input_tokens": meta.get("input_tokens", 0),
+            "output_tokens": meta.get("output_tokens", 0),
+        }
+    finally:
+        db.close()
+
+
+def _answer_with_retries(row: dict, label: str, llm, ns: str) -> dict:
+    """Retry transient DB errors in-process; anything else fails the row.
+
+    LLM errors (e.g. a generation over the client timeout) are deterministic
+    at temperature 0, so retrying them here only burns time — a later resume
+    still re-attempts failed rows.
+    """
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        try:
+            return _answer_once(row, label, llm, ns)
+        except DBAPIError as exc:
+            if attempt == MAX_ATTEMPTS:
+                raise
+            print(f"  {row['id']}: DB error (attempt {attempt}/{MAX_ATTEMPTS}), "
+                  f"retrying in {RETRY_BACKOFF_S:.0f}s: {type(exc.orig).__name__}")
+            time.sleep(RETRY_BACKOFF_S)
+    raise AssertionError("unreachable")
+
+
+def _is_complete(row_ids: list[str], done: dict) -> bool:
+    """A run is final once every row was answered and judged, or failed.
+
+    Failed rows are reported in `failures` and excluded from aggregates; a
+    row that fails deterministically (e.g. over the LLM timeout) must not
+    block the result forever.
+    """
+    return all(
+        rid in done and (done[rid]["failed"] or done[rid].get("score") is not None)
+        for rid in row_ids
+    )
 
 
 def _run(rows, label: str, llm, subset: int | None, done: dict, fresh: bool) -> dict:
@@ -106,38 +172,23 @@ def _run(rows, label: str, llm, subset: int | None, done: dict, fresh: bool) -> 
 
     for row in todo:
         t0 = time.perf_counter()
-        db = SessionLocal()  # fresh session per query: a rolled-back connection
-        # (120s idle drop, pool stall, ...) must not poison later queries.
         try:
-            if label == "baseline":
-                res = pipeline_ask(row["query"], llm, db, ns=ns)
-                answer = res.answer
-                price = compute_cost(res.model, res.output.input_tokens, res.output.output_tokens)
-                route = "large"
-                fell_back = False
-                input_tokens = res.output.input_tokens
-                output_tokens = res.output.output_tokens
-            else:
-                out = routes_ask(row["query"], llm, db, namespace=ns, user_id="eval")
-                answer = out["answer"]
-                meta = out["meta"]
-                price = meta["cost_usd"]
-                route = meta["route"]
-                fell_back = meta["fallback"]
-                input_tokens = meta.get("input_tokens", 0)
-                output_tokens = meta.get("output_tokens", 0)
+            got = _answer_with_retries(row, label, llm, ns)
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
         except Exception as exc:
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             print(f"  {row['id']}: FAILED in {elapsed_ms/1000:.1f}s: {exc!r}")
-            answer = "<no answer>"
-            price = 0.0
-            route = "failed"
-            fell_back = False
-            input_tokens = 0
-            output_tokens = 0
-        finally:
-            db.close()
+            got = {
+                "answer": "<no answer>",
+                "cost_usd": 0.0,
+                "route": "failed",
+                "fallback": False,
+                "input_tokens": 0,
+                "output_tokens": 0,
+            }
+        answer, price, route = got["answer"], got["cost_usd"], got["route"]
+        fell_back = got["fallback"]
+        input_tokens, output_tokens = got["input_tokens"], got["output_tokens"]
 
         done[row["id"]] = {
             "query": row["query"],
@@ -295,14 +346,14 @@ def main() -> None:
     llm = OllamaClient()
     result = _run(rows, args.label, llm, args.subset, done, fresh=not done)
 
-    completed = sum(
-        1
-        for r in rows
-        if r["id"] in done and done[r["id"]].get("score") is not None
-    )
-    if completed < (len(rows[: args.subset]) if args.subset else len(rows)):
-        print(f"incomplete ({completed} judged), checkpoint kept — resume later")
+    expected = [r["id"] for r in (rows[: args.subset] if args.subset else rows)]
+    if not _is_complete(expected, done):
+        print("incomplete (unanswered or unjudged rows), checkpoint kept — resume later")
         return
+    failed = [rid for rid in expected if done[rid]["failed"]]
+    if failed:
+        print(f"  finalizing with {len(failed)} failed row(s) excluded: {', '.join(failed)}"
+              " (see `failures`)")
 
     _write_checkpoint(args.label, done)
     result["rows"] = {
