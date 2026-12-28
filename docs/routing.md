@@ -1,13 +1,13 @@
 # Routing & fallback
 
-The gateway keeps cost and latency low by answering many questions with the small model (qwen3:4b) and reserving the large model (qwen3:8b) for hard questions — but it re-routes to the large model whenever the small model's answer looks untrustworthy.
+The gateway keeps cost and latency low by answering most questions with the small model (`qwen3:4b-instruct`, on the GPU) and reserving the large model (`qwen3:8b`) for hard or weakly-grounded questions — and it re-routes to the large model whenever the small model's answer looks untrustworthy.
 
 ```
             ┌──────────────────────────────────────────────┐
-   query ──>│  top corpus score < 0.75? ──> yes ──> LARGE   │  (qwen3:8b)
+   query ──>│  top corpus score < 0.45? ──> yes ──> LARGE   │  (qwen3:8b)
             │  no, query > 40 tokens? ──> yes ──> LARGE     │
             │  no, complex hint? ──> yes ──> LARGE          │
-            │  otherwise ──> SMALL                          │  (qwen3:4b)
+            │  otherwise ──> SMALL                          │  (qwen3:4b-instruct)
             └──────────────────────────────────────────────┘
                         │ small
                         ▼
@@ -20,51 +20,76 @@ The gateway keeps cost and latency low by answering many questions with the smal
 
 `decide(query, top_score, token_estimate)` decides in order (PRD §13.6 — weak retrieval first, then long, then complex):
 
-1. **Weak retrieval** → `large`: best corpus chunk `top_score < ROUTER_MIN_RETRIEVAL_SCORE` (default `0.75`). Without confident grounding the small model would hallucinate.
+1. **Weak retrieval** → `large`: best corpus chunk `top_score < ROUTER_MIN_RETRIEVAL_SCORE` (default `0.45`, calibrated — see below).
 2. **Long query** → `large`: `token_estimate > ROUTER_MAX_TOKENS_SMALL` (default `40`, a word-count proxy).
-3. **Complex hint** → `large`: query contains any of `compare, versus, vs, why, difference, explain step by step` (case-insensitive substring).
-4. **Otherwise** → `small` (the cheap default only when retrieval is confident, query is short, and no complex phrasing appears).
+3. **Complex hint** → `large`: query contains any of `compare, versus, vs, why, difference, explain step by step` as a whole word (case-insensitive; "whyso" is not "why").
+4. **Otherwise** → `small`.
 
 `top_score` is the cosine similarity of the best retrieved chunk (0.0 when retrieval is empty).
 
-## Fallback (`src/gateway/router/fallback.py`)
+## Grounding and fallback
 
-`confidence(answer, top_score)` guards small-model answers (PRD §13.7):
+Both models get the same grounding instruction (`src/gateway/rag/generator.py`): answer only from the retrieved context, directly and concisely, and if the context does not contain the answer reply exactly `I don't know.`
+
+`confidence(answer, top_score)` (`src/gateway/router/fallback.py`, PRD §13.7) guards small-model answers:
 
 - Empty or `<20`-char answer → **0.2** (nothing to trust);
 - Weak-answer phrasing — `i don't know`, `not sure`, `cannot find` (whole-word match) → **0.3**;
 - Otherwise → **`min(1.0, 0.5 + 0.5 × top_score)`**.
-- Fallback when confidence `< FALLBACK_CONFIDENCE_THRESHOLD (0.6)` → regenerate the same query+context on the large model, `fallback=true`.
+- Fallback when confidence `< FALLBACK_CONFIDENCE_THRESHOLD (0.6)` → regenerate the same query + context on the large model, `fallback=true`. The request's `cost_usd` includes **both** passes — the discarded small answer's tokens were still spent.
 
-`confidence()` is deliberately *not* grounded on a probability model — it is a deterministic, explainable heuristic over answer shape, which is what an MVP router can assert in tests.
+The refusal phrase and the fallback gate are designed together: a small-model "I don't know" escalates to the large model, which either finds the answer or refuses too. `confidence()` is deliberately a deterministic, explainable heuristic over answer shape, which is what an MVP router can assert in tests.
 
-## Measured behavior on the golden set (local CPU)
+## Calibrating the threshold (2026-12-29): 0.75 → 0.45
 
-From `eval_results/optimized.json` (60 queries, 3 failed rows — q051 Ollama >60 s timeout, q001/q021 Supabase connect timeouts — excluded; fixed 13.6/13.7 behavior):
+The old default 0.75 routed **3/60** golden questions to the small model. It was set when the small model was the thinking-only `qwen3:4b` build, whose leaked reasoning made its answers long and penalized — so "keep it off the small model" looked right. With `qwen3:4b-instruct` that premise changed, so the threshold was re-measured instead of assumed.
 
-| Route | Count | Median latency | note |
+`eval/calibrate_router.py` runs the small model once over all 60 golden questions, judges each answer, and joins them with the baseline arm's per-question large-model answers. Because every routing input is deterministic (temperature 0, fixed seed), any threshold can then be **replayed** exactly through the real `decide` / `confidence` / `should_fallback` — one small pass instead of ~6 full evals (`eval/router_sweep.py`, the full-pipeline sweep, remains for when caching interactions matter).
+
+| Threshold | → small | fallbacks | quality | cost (USD) | p50 | p95 |
+|---|---|---|---|---|---|---|
+| 0.00–0.40 | 48–49 | 5 | 4.067 | 0.00209–0.00210 | 6.3–6.8 s | 36.4 s |
+| **0.45** | **47** | **5** | **4.083** | **0.00212** | **6.8 s** | **39.2 s** |
+| 0.50 | 34 | 2 | 4.000 | 0.00222 | 15.0 s | 41.9 s |
+| 0.60 | 21 | 1 | 3.917 | 0.00238 | 22.3 s | 43.7 s |
+| 0.75 (old) | 3 | 0 | 3.900 | 0.00258 | 24.1 s | 45.7 s |
+| all large | 0 | 0 | 3.900 | 0.00262 | 24.1 s | 45.7 s |
+
+Per retrieval-score bucket, small vs large judged quality on the same questions:
+
+| top_score | n | small | large |
 |---|---|---|---|
-| large | 49 | ~26 s | weak retrieval (<0.75) or long/complex queries |
-| cache | 6 | ~3.2 s | q002, q008, q010, q023, q031, q048 — served at $0, see `docs/cache.md` |
-| small | 2 | ~25 s | q018, q033 — both judge **5.0**, see below |
+| < 0.40 | 2 | 3.00 | 3.00 |
+| 0.40–0.50 | 14 | 3.50 | **3.64** |
+| 0.50–0.60 | 18 | **4.17** | 3.94 |
+| 0.60–0.70 | 17 | 3.53 | **3.88** |
+| ≥ 0.70 | 9 | **4.67** | 4.44 |
 
-- The small model still barely engages: measured retrieval top-score on the golden set averages **0.28** and is below 0.75 for ~59/60 queries (a few are exactly 0.0 — empty retrieval). So PRD §13.6 step 1 correctly routes almost everything to the large model. But this run had **2 legitimate small-model answers** — q018 (21.9 s, $0.000086, score **5.0**) and q033 (28.6 s, $0.000090, score **5.0**): short, confident-retrieval questions that cleared the floor and produced top-quality answers at 4b cost. That is the routing mechanism working, not a dormant path.
-- Fallback rate **0** — the two small answers both scored high enough that no escalation fired. The gate is unit-tested against weak answers (`tests/unit/test_fallback.py`) and smoke-tested end-to-end.
-- The cache fired 6 times (q002, q008, q010, q023, q031, q048) at **$0 in ~3.1–3.5 s** vs a fresh ~24 s generation. q048 is a paraphrase of q018; similarity 0.9315 ≥ 0.92 threshold.
-- The flat ~7–111 s per-query latencies are dominated by CPU-only 8b generation, *not* by routing overhead. Fix 2.8's 60 s client cap kills the longest 8b generations (q051 here; q017 too in baseline), a documented ceiling — see `docs/tradeoffs.md`.
-- With the cheap mechanisms active, the optimized arm now shows −5.8% cost, −4.9% p95, +1.3% quality over baseline on the shared query set. See `docs/tradeoffs.md`.
+**Decision: 0.45.** Everything from 0.0 to 0.45 is one plateau (quality ≥ all-large, p50 ~6.5 s). 0.45 is its top edge: it keeps the weak-retrieval guard where the data says the large model helps (the 0.40–0.50 bucket) at no measured cost. The 0.60–0.70 dip is 17 questions of judge noise in a non-monotone curve, not a reason to route by score bands. Re-run the calibration after changing the corpus, embedder or models.
 
-## Why the threshold stays at 0.75 (fix 1.3 — no sweep run)
+## Measured behavior on the golden set (2026-12-29)
 
-`eval/router_sweep.py` sweeps `ROUTER_MIN_RETRIEVAL_SCORE` across 0.55–0.8 by running the golden set through the real pipeline per threshold (route splits, cost, p95). It is **evidence-gated**: the Task 1 embedder verdict (`docs/cache.md`) measured all-minilm / nomic-embed-text / bge-m3 over the golden set and found **57–59 of 60 queries below the 0.75 floor under every embedder**. Low top_score is a corpus-space property (query phrasing and chunk text share little surface), not an embedder artifact — so there is no threshold value that routes more queries to small-model while the corpus is embedded with `all-minilm` at 384-dim. Lowering the default would reproduce the pre-fix 70% fallback / +69% cost bug (13.6/13.7 restore in tradeoffs.md).
+From `eval_results/optimized.json` — 60/60 completed, 0 failures:
 
-**Decision: accept 0.75, do not lower it.** The sweep is the tool for the recorded upgrade path: migrate `vectors.embedding` to `vector(768)`, re-embed the corpus with `nomic-embed-text` (the one candidate that materially raised mean top_score, 0.56 → 0.72), then run the sweep and move the default only if a measured point beats 0.75 on cost with fallback rate at/below the pre-fix baseline. Until then `ROUTER_MIN_RETRIEVAL_SCORE` stays 0.75 in `config.py` and `.env.example`.
+| Route | Count | Median latency | Mean quality |
+|---|---|---|---|
+| small (kept) | 41 | 5.1 s | — |
+| small → fallback | 5 | — | — |
+| small (all) | 46 | 5.3 s | 4.09 |
+| large | 13 | 26.9 s | 4.00 |
+| cache | 1 | 1.3 s | 5.00 |
+
+- The 5 fallbacks (q020, q028, q049, q050, q060) are small-model `I don't know` answers escalated to the large model, as designed.
+- Large-model and fallback answers (18) dominate the tail: CPU 8B at ~1.5 tokens/s, median 28 s. That is why p50 fell 72% but p95 only 16.5% — see `docs/tradeoffs.md`.
+- The cache hit is q048, a paraphrase of q018 (similarity 0.93 ≥ 0.92).
 
 ## Knobs
 
 | Env var | Default | Meaning |
 |---|---|---|
-| `ROUTER_MIN_RETRIEVAL_SCORE` | `0.75` | corpus-score at/above → small |
+| `ROUTER_MIN_RETRIEVAL_SCORE` | `0.45` | corpus score at/above → small (calibrated) |
 | `ROUTER_MAX_TOKENS_SMALL` | `40` | query token budget → small |
 | `FALLBACK_CONFIDENCE_THRESHOLD` | `0.6` | below → run large |
 | `RETRIEVAL_TOP_K` | `5` | chunks fed to generation |
+| `LLM_SMALL_MODEL` / `LLM_LARGE_MODEL` | `qwen3:4b-instruct` / `qwen3:8b` | use a *non-thinking* small model — see `docs/tradeoffs.md` |
+| `LLM_TIMEOUT_S` | `120` | per-generation client timeout |
