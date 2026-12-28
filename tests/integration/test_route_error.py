@@ -36,9 +36,10 @@ def _real_db_env(monkeypatch):
 @pytest.fixture
 def db():
     """Real Session plus unique-namespace factory; cleans up in teardown."""
+    from sqlalchemy import select, text
+
     from gateway.db.models import CacheEntry, Request, Vector
     from gateway.db.session import SessionLocal
-    from sqlalchemy import select, text
 
     session = SessionLocal()
     try:
@@ -67,8 +68,9 @@ def db():
 @pytest.fixture
 def client():
     """TestClient over the assembled app (import inside so env is patched first)."""
-    from gateway.main import app
     from fastapi.testclient import TestClient
+
+    from gateway.main import app
 
     with TestClient(app) as c:
         yield c
