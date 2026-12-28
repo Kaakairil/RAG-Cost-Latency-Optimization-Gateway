@@ -15,8 +15,8 @@ import json
 import sys
 
 from eval.judge import judge_answer
-from eval.run_eval import RESULTS_DIR, _checkpoint_path, _write_checkpoint
-from gateway.config import settings
+from eval.run_eval import _checkpoint_path, _write_checkpoint
+
 from gateway.llm.ollama_client import OllamaClient
 
 
