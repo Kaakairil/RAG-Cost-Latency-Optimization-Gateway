@@ -34,7 +34,7 @@ Architecture, request flow and all knobs: see [`docs/architecture.md`](docs/arch
 cp .env.example .env        # fill SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_DB_URL
 
 # 2. Apply migrations (schema source of truth: supabase/migrations/)
-#    make migrate  (applies 0001…0005 via SUPABASE_DB_URL), Supabase SQL editor, or: supabase db push
+#    make migrate  (applies 0001…0006 via SUPABASE_DB_URL), Supabase SQL editor, or: supabase db push
 
 # 3. Seed the corpus, then run everything
 python ingest/ingest.py authored --namespace eval   # or: --source fastapi (network)
@@ -98,7 +98,7 @@ src/gateway/        # API, cache, router, rag, llm, observability, db
 eval/               # golden set, run_eval, judge, render_report, threshold_sweep
 ingest/ingest.py    # corpus -> pgvector (idempotent)
 dashboard/app.py    # Streamlit read-only view
-supabase/migrations/# schema source of truth (0001_init … 0005_rename_avg_latency)
+supabase/migrations/# schema source of truth (0001_init … 0006_widen_eval_cost_precision)
 docs/               # architecture, cache, routing, supabase, tradeoffs + PRD
 ```
 
