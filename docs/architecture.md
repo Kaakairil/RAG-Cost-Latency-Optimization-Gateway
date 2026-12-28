@@ -45,7 +45,7 @@ Components:
 1. `POST /ask {query, user_id?, namespace?}`; generate `request_id`; embed query.
 2. **Cache lookup** — R1 nearest cache vector in namespace; if `similarity ≥ CACHE_SIM_THRESHOLD (0.92)` and `expires_at > now()` → log `route=cache, cost_usd=0`, return cached answer.
 3. **Retrieval** — top-`k=5` corpus chunks (`retrieval_top_k`), `top_score` = cosine sim of best chunk.
-4. **Route** — `decide(query, top_score, token_estimate)` → `small` (qwen3:4b) or `large` (qwen3:8b).
+4. **Route** — `decide(query, top_score, token_estimate)` → `small` (qwen3:4b-instruct) or `large` (qwen3:8b); threshold calibrated in `docs/routing.md`.
 5. **Generate** — grounded at temp 0, seed 42, `top_p=0.9`, `top_k=40`, `think:false`.
 6. **Fallback** — if routed `small` and `should_fallback(answer, top_score)` → regenerate with `large`, `fallback=true`.
 7. **Cache write** — upsert new `cache_entries` row + `kind='cache'` vector.
