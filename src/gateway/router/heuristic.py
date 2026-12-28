@@ -25,8 +25,9 @@ COMPLEX_HINTS = (
 # Single regex pass with whole-word boundaries on the alternation, so a hint
 # only fires as a standalone word — "whyso" is not "why", "divs" is not "vs"
 # (fix 2.3). Order longest-first so "versus" wins over "vs" on "versus X".
+_HINTS_LONGEST_FIRST = sorted(COMPLEX_HINTS, key=len, reverse=True)
 _COMPLEX_RE = re.compile(
-    r"\b(?:{})\b".format("|".join(re.escape(h) for h in sorted(COMPLEX_HINTS, key=len, reverse=True))),
+    r"\b(?:{})\b".format("|".join(re.escape(h) for h in _HINTS_LONGEST_FIRST)),
     re.IGNORECASE,
 )
 
