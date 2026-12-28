@@ -4,59 +4,74 @@ This document records the decisions that shape the numbers, and the claims we ca
 
 ## Cost is measured at published vendor prices, not actual spend
 
-The gateway runs **entirely on local Ollama** — the execution cost is 0: no API keys, no per-token billing. `cost_usd` per request is computed from the token counts of the model used (from Ollama's own `prompt_eval_count`/`eval_count`) × a pinned table of **published list prices** for qwen3:4b / qwen3:8b from Alibaba Model Studio (fetched 2026-12-10, CNY→USD at 7.2727 → `(0.0413, 0.1650)` and `(0.0688, 0.2750)` USD/M tokens). See `src/gateway/observability/cost.py`.
+The gateway runs **entirely on local Ollama** — the execution cost is 0: no API keys, no per-token billing. `cost_usd` per request is computed from the token counts of the model used (from Ollama's own `prompt_eval_count`/`eval_count`) × a pinned table of **published list prices** for the Qwen3 4B / 8B models from Alibaba Model Studio (fetched 2026-12-10, CNY→USD at 7.2727 → `(0.0413, 0.1650)` and `(0.0688, 0.2750)` USD/M tokens; the 4B figure is the `qwen3-4b-instruct-2507` list price, which `qwen3:4b-instruct` uses). See `src/gateway/observability/cost.py`.
 
-Consequence: **every "cost" number in the eval is a notional price, not money spent.** Actual Ollama spend is **$0**. The honest statement is: *evaluated at published vendor prices; actual local execution is free.* Cache hits are billed at $0 by construction.
+Consequence: **every "cost" number in the eval is a notional price, not money spent.** Actual Ollama spend is **$0**. Cache hits are billed at $0 by construction.
+
+A structural consequence for G1: at these prices the 4B costs **0.6×** the 8B per token, so routing *every* question to the small model would save at most ~40% — G1's target sits at the theoretical ceiling of routing alone. Beating it needs cache hits (which are free) or a cheaper small tier.
 
 ## Cost breakdown and mixed workloads (`run_eval.py --dataset`)
 
-`eval/run_eval.py` now takes `--dataset <file.jsonl>` (default `eval/golden_set.jsonl`) so an alternate mixed workload — origins + paraphrases + unrelated queries, the shape of production traffic — can be measured against the same two arms. Each result JSON carries a `cost_breakdown` map alongside `cost`:
+`eval/run_eval.py` takes `--dataset <file.jsonl>` (default `eval/golden_set.jsonl`) so an alternate mixed workload — origins + paraphrases + unrelated queries, the shape of production traffic — can be measured against the same two arms. Each result JSON carries a `cost_breakdown` map alongside `cost`:
 
 - `cache`, `small`, `large` — mutually exclusive buckets keyed by the row's route; these sum exactly to `cost`.
-- `fallback` — a **count** of fallbacks, not a dollar figure: a fallback's extra large-model re-generation cost already sits inside that row's `small` bucket (the row records one combined `cost_usd` from `routes_ask`), so counting it again as a cost would double-count against `cost`.
+- `fallback` — a **count** of fallbacks, not a dollar figure: a fallback row's `cost_usd` already includes both its discarded small pass and its large re-generation (inside the `small` bucket), so counting it again would double-count.
 
-The fixed golden-set numbers below are the novel-question workload only — cheap small-path and cache mechanisms fire thinly there (see Limitations 2–3). A mixed dataset exercises them, and the per-mechanism breakdown attributes the saving to the specific mechanism that earned it.
+## Results (2026-12-29): p50 −72%, cost −20%, p95 −16.5%, quality held
 
-## G1/G2 not met on this run, G3 a wash — but the routing + cache mechanisms now fire
-
-Post-fix re-run (2026-12-26, after Tasks 0–9 applied). Baseline n=58, optimized n=57. Failed rows: baseline q017/q051 (8b CPU generations exceeding the fix 2.8 60 s client timeout); optimized q051 (same cap) plus q001/q021 (Supabase connect timeouts during a flaky window — the run was resumed to completion). Failed rows excluded from both arms.
+60/60 completed in both arms, 0 failures. Small model `qwen3:4b-instruct` on an RTX 3050 laptop GPU (4 GB); large model and judge `qwen3:8b` on CPU.
 
 | | Baseline | Optimized | Delta |
 |---|---|---|---|
-| Total cost (USD, at published prices) | 0.0026 | 0.0024 | **−5.8%** |
-| p50 latency (ms) | 27348.8 | 26530.7 | −3.0% |
-| p95 latency (ms) | 51322.3 | 48785.6 | **−4.9%** |
-| Mean quality (0–5) | 3.914 | 3.965 | +1.3% (G3 comfortable) |
-| Cache hit rate | 0.000 | 0.105 | 6 hits (q002,q008,q010,q023,q031,q048) |
-| Route split (optimized) | — | large 49 / cache 6 / small 2 | cost_breakdown: cache $0, small $0.00018, large $0.00225 |
+| Total cost (USD, at published prices) | 0.00262 | 0.00210 | **−20.0%** |
+| p50 latency | 24.1 s | 6.8 s | **−71.8%** |
+| p95 latency | 45.7 s | 38.2 s | −16.5% |
+| Mean quality (0–5) | 3.900 | 4.083 | +4.7% (G3 met) |
+| Route split (optimized) | 60 large | 46 small (5 fell back) · 13 large · 1 cache | cost_breakdown: cache $0, small $0.00147, large $0.00063 |
 
-- **G1 (cost) / G2 (p95 ≥30%) still not met on this set, and the miss is *inherent to the eval set*, not the code.** The golden set is mostly novel, weakly-grounded questions: measured retrieval top-scores average 0.28 and fall below `ROUTER_MIN_RETRIEVAL_SCORE` (0.75) for ~59/60 queries, so PRD §13.6 step 1 (weak retrieval → large) correctly routes almost everything to 8b. But unlike the 12-19 run, the two cheap mechanisms now demonstrably engage where the set gives them a chance: **2 small-model answers** (q018, q033 — both **score 5.0**) and **6 cache hits** (served at $0, ~3 s each vs a fresh ~24 s generation). That is what produces the −5.8% cost / −4.9% p95 deltas.
-- **Fix 2.8 ceiling is now measurable.** The shared 60 s httpx client timeout (replacing per-call 240 s) kills the longest 8b CPU generations on this laptop — q051 in both arms, q017 in baseline (it finished at 55.5 s in the optimized arm, just under the cap). On this hardware the large model's ceiling is 60 s; a hosted/GPU model or a longer cap for the large route would clear it. This is a deliberate, documented trade of fix 2.8 (bounded client vs long generations).
-- Solving for the intended 30%/40% goals still needs traffic where the router *can* fire more: cache-hit repeat queries, or a corpus/embedder whose grounding is confident enough (`top_score ≥ 0.75`) to route short simple questions to 4b. On CPU that second path is ~20 s for 4b, still slower than the 3 s cache path but cheaper than 8b.
-- **Contrast with the pre-fix run (2026-12-17)**: the old router order (complex-hint first, confident-retrieval→small) let weak-retrieval *and* long queries go to 4b, produced a 70% fallback rate, and the optimized arm cost **+69%** / p95 **+137%**. Those numbers were the bug being fixed (13.6/13.7 restore), not the architecture's steady state.
+- **G1 (cost ≥40%) not met: −20%.** See the price-ratio ceiling above: 13 questions legitimately need the large model (long, `why`/`compare` hints, or retrieval below the calibrated 0.45) and the 5 fallbacks pay for both passes.
+- **G2 (p95 ≥30%) not met: −16.5%, while p50 fell 72%.** The tail is the 18 large-model and fallback answers, generated by a CPU 8B at ~1.5 tokens/s (median 28 s). Small-model answers that were kept have a 5.1 s median and 16.6 s max. Moving the large model to a GPU or hosted endpoint is what moves p95; routing has already moved the median.
+- **G3 (quality) met: 3.900 → 4.083.** On 60 questions and one judge run, +4.7% is within noise — read it as "no loss", not "better".
+
+### What moved the numbers (vs the 2026-12-26 run: cost −5.8%, p50 −3.0%, p95 −4.9%)
+
+1. **Non-thinking small model.** The installed `qwen3:4b` is the thinking-only build. With `think: false`, Ollama stops *separating* its reasoning rather than suppressing it, so ~200–450 tokens of "Let me analyze the context…" landed in every small-model answer — slow, and penalized by the judge and the old router assumptions. `qwen3:4b-instruct` answers directly in 30–110 tokens. (`qwen3:8b` is a hybrid model and honors `think: false`.)
+2. **Calibrated router threshold, 0.75 → 0.45** (`docs/routing.md`): measured small-vs-large quality per question replaced the assumption that only high-cosine questions were safe for the small model. 0.75 had routed 3/60 to small; 0.45 routes 47.
+3. **Grounding prompt.** "Answer only from the context, concisely; otherwise reply exactly: I don't know." Answers got shorter (baseline output tokens 3,962 → 3,072) and off-topic questions are refused. The refusal phrase is what the fallback gate already escalates.
+4. **Corpus gaps closed.** 8 golden questions (the baseline/optimized arms, reproducing the eval, why the judge is excluded from latency, choosing the cache threshold, …) had no supporting text in `data/authored/` — even the 8B said the retrieved context did not contain the answer. Earlier runs' answers to them came from model memory, not retrieval. `data/authored/evaluation.md` plus two appended sections, written from what the repo actually does, cover them; recall@5 for the gold chunk is now 0.87 (`docs/cache.md`).
+5. **Reliable database path.** Supabase's direct host is IPv6-only. Every "flaky Supabase" failure in earlier runs (connect timeouts, `No route to host`, DNS failures) was the network's IPv6 dropping out. The IPv4 transaction pooler gave **0 DB failures** across both arms (`docs/supabase.md`).
+6. **Timeout sized for the CPU 8B.** `LLM_TIMEOUT_S` (default 120 s) replaces the fixed 60 s client timeout that killed the longest 8B generations (q017/q051 on 12-26); the slowest baseline answer this run took 58.6 s.
+
+### Earlier runs
+
+- **2026-12-26** — cost −5.8%, p50 −3.0%, p95 −4.9%, quality +1.3%, with failed rows excluded (baseline n=58, optimized n=57). Its reported 6 cache hits were 5 retry artifacts + 1 real hit (`docs/cache.md`).
+- **2026-12-17 (pre-fix)** — the old router order (complex-hint first, confident-retrieval→small) sent weak-retrieval *and* long queries to the thinking 4B, produced a 70% fallback rate, and the optimized arm cost **+69%** / p95 **+137%**. Those numbers were the bug being fixed (13.6/13.7 restore).
 
 ## Limitations
 
-1. **Self-eval confound (judge == generator).** The judge is qwen3:8b — the same model family that generates the large-model answers (spec flags this). Score deltas partly reflect judge preference toward 8b-style output, not user-facing quality. An external judge model or human spot-check would be needed to confirm.
-2. **Router never exits the large path on this eval set.** Measured retrieval top-scores are weak here (mean 0.28, 59/60 < 0.75), so §13.6 step 1 routes to 8b and the small+fallback path is never exercised live (it is unit-tested only). The golden set does not demonstrate the routing win; a confident-grounding corpus or cache-hit traffic would.
-3. **Cache engages once on the golden set** (q048 ↔ q018 paraphrase, sim 0.9315 ≥ 0.92, $0 / 4.6 s). The set is mostly novel questions; the cache's real benefit is exact/near-exact repeat traffic, which it demonstrates only thinly here.
-4. **Local-CPU-only latency.** All timing is one 16 GB laptop CPU; generation dominates. p95 numbers are not representative of any hosted inference tier.
-5. **Small golden set, one run.** 60 questions; this run had **0 failures** (both arms, all 60 judged). One run, no variance/repeat beyond retries.
-6. **Threshold is embedder-dependent.** Operating point 0.92 was tuned for the `all-minilm` embedder over this corpus; a different embedder would need its own sweep (`eval/threshold_sweep.py`).
+1. **Self-eval confound (judge == generator family).** The judge is qwen3:8b. Score deltas partly reflect judge preference; an external judge or human spot-check would be needed to confirm.
+2. **Cache engages once on the golden set** (q048 ↔ q018 paraphrase, similarity 0.93). The set's paraphrases are deliberate rewordings that sit below the false-positive-free threshold for this embedder; the cache's real benefit is exact/near-exact repeat traffic.
+3. **Laptop latency.** One 16 GB laptop: small model on a 4 GB laptop GPU, large model on CPU. p95 is not representative of any hosted tier.
+4. **Small golden set, one run per arm.** 60 questions, no repeat runs; the quality delta is inside judge noise.
+5. **Corpus written for the golden set.** `data/authored/` documents the gateway itself and was extended to cover questions the golden set asks. That keeps the eval grounded, but it is not an independent corpus — a held-out question set would test generalization.
+6. **Thresholds are embedder- and model-dependent.** Cache 0.92 (`eval/threshold_sweep.py`) and router 0.45 (`eval/calibrate_router.py`) were calibrated for `all-minilm` over this corpus with these models; re-run both after changing any of them.
 
 ## Documented deviations from spec
 
-1. **Embedder: Ollama `/api/embed` (`all-minilm`) instead of `sentence-transformers all-MiniLM-L6-v2`** (plan Task 0 ruling). Same MiniLM 384-dim family; avoids the `sentence-transformers` dependency and reuses the local Ollama container + its model manage.
-2. **One `vectors` table (`kind` discriminator) not two vector tables / Qdrant** (spec §Stack).
+1. **Embedder: Ollama `/api/embed` (`all-minilm`) instead of `sentence-transformers all-MiniLM-L6-v2`** (plan Task 0 ruling). Same MiniLM 384-dim model; avoids the `sentence-transformers` dependency.
+2. **One `vectors` table (`kind` discriminator)**, not two vector tables / Qdrant (spec §Stack).
 3. **HNSW index instead of IVFFlat** — migration 0002 (IVFFlat `lists=100` too coarse for a small corpus).
-4. **`requests.route` excludes a `failed` value;** failed eval rows are tracked in result JSON and excluded from both arms rather than logged as a routing outcome.
+4. **`requests.route` excludes a `failed` value;** failed eval rows are tracked in the result JSON and excluded from both arms.
+5. **Small model `qwen3:4b-instruct` instead of `qwen3:4b`** — same 4B Qwen3 weights family, non-thinking variant (see "What moved the numbers" #1).
+6. **Pooler connections are pooled client-side** instead of PRD §8.5's `NullPool` — measured ~0.95 s per fresh TLS session to the pooler vs ~0.4 s on a reused connection; prepared statements stay disabled (`docs/supabase.md`).
 
 ## Future work
 
-- Trained router classifier + online learning from fallback events (replaces the heuristic, and can relax the weak-retrieval guard when a confident small-model answer is available).
-- Cache warm-up from request logs; per-namespace threshold tuning; better embedder.
-- GPU / hosted small model for representative latency, and a hosted judge to remove confound #1.
-- Streaming responses.
-- Multi-tenant cache with per-tenant TTL + RLS (non-goal in v1).
+- Large model on a GPU or hosted endpoint — the remaining lever for p95 (G2).
+- A no-context short-circuit: when retrieval has nothing relevant (off-topic questions score ~0.1), answer "I don't know" without calling a model, instead of routing to the large model to refuse.
+- Trained router classifier + online learning from fallback events.
+- Cache warm-up from request logs; per-namespace threshold tuning.
+- A hosted judge to remove limitation #1; a held-out question set for limitation #5.
+- Streaming responses; multi-tenant cache with per-tenant TTL + RLS (non-goal in v1).
 
 See PRD §18 for the full list.
