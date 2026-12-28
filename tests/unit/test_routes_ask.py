@@ -239,10 +239,10 @@ def test_embed_failure_logs_request_and_reraises(monkeypatch):
 
 
 def test_decide_uses_settings_min_retrieval_score(monkeypatch):
-    """Fix 0.2: the router threshold comes from settings, not a hardcoded 0.75.
+    """Fix 0.2: the router threshold comes from settings, not a hardcoded default.
 
-    With `router_min_retrieval_score` at 0.6, a retrieval score of 0.7 is no
-    longer weak -> routes small; at the default 0.75 it would route large.
+    With `router_min_retrieval_score` raised to 0.8, a retrieval score of 0.7
+    is weak -> routes large; at the default 0.45 it would route small.
     """
     ask, LLMOutput, MockClient = _import(monkeypatch)
     db = _fake_db()
@@ -259,10 +259,10 @@ def test_decide_uses_settings_min_retrieval_score(monkeypatch):
     monkeypatch.setattr(routes, "CacheStore", lambda policy=None: store)
     monkeypatch.setattr(routes, "retrieve", lambda qv, db, k=5, ns="default": (["chunk"], 0.7))
     monkeypatch.setattr(routes, "embed", lambda text: [0.0] * 384)
-    monkeypatch.setattr(routes.settings, "router_min_retrieval_score", 0.6)
+    monkeypatch.setattr(routes.settings, "router_min_retrieval_score", 0.8)
 
     result = ask("how do i index this api", RecordingClient(), db)
 
-    assert result["meta"]["route"] == "small"
+    assert result["meta"]["route"] == "large"
     assert result["meta"]["cache_hit"] is False
-    assert calls[0][0] == routes.settings.llm_small_model
+    assert calls[0][0] == routes.settings.llm_large_model
