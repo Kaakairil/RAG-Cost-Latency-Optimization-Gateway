@@ -8,6 +8,7 @@ def test_defaults_when_env_partial(monkeypatch):
     s = Settings(_env_file=None)
     assert s.llm_small_model == "qwen3:4b-instruct"
     assert s.cache_sim_threshold == 0.92
+    assert s.router_min_retrieval_score == 0.45
 
 def test_invalid_threshold_fails(monkeypatch):
     monkeypatch.setenv("SUPABASE_DB_URL", "x")
