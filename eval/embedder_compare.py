@@ -125,7 +125,7 @@ def main() -> None:
         print(f"\n{model}  (dim {len(corpus_vecs[0])})")
         print(f"  mean {_fmt(summary['mean'])}  p50 {_fmt(summary['p50'])}  "
               f"p10 {_fmt(summary['p10'])}  below 0.75: {summary['below_0.75']}/{len(scores)}")
-        weakest = sorted(zip(qids, scores), key=lambda t: t[1])[:3]
+        weakest = sorted(zip(qids, scores, strict=True), key=lambda t: t[1])[:3]
         print("  weakest top-1:", ", ".join(f"{qid}@{sc:.3f}" for qid, sc in weakest))
         results[model] = {"dim": len(corpus_vecs[0]), "top1": summary,
                           "weakest_queries": [(qid, round(sc, 4)) for qid, sc in weakest]}
