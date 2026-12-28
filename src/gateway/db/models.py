@@ -37,7 +37,7 @@ class EvalRun(Base):
         Integer, nullable=False, server_default=text("0")
     )
     total_cost_usd: Mapped[float] = mapped_column(
-        Numeric(10, 4), nullable=False, server_default=text("0")
+        Numeric(12, 8), nullable=False, server_default=text("0")
     )
     p50_latency_ms: Mapped[float] = mapped_column(
         Numeric(8, 2), nullable=False, server_default=text("0")
