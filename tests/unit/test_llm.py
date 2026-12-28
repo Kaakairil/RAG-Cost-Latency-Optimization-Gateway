@@ -120,3 +120,11 @@ def test_ollama_client_bad_shape_raises(monkeypatch):
     )
     with pytest.raises(LLMError):
         OllamaClient().generate("q", "ctx", "qwen3:8b")
+
+
+def test_ollama_client_timeout_comes_from_settings():
+    """Generation timeout is configurable (LLM_TIMEOUT_S), not a hardcoded 60 s."""
+    from gateway.config import settings
+    from gateway.llm import ollama_client
+
+    assert ollama_client._client.timeout.read == settings.llm_timeout_s
