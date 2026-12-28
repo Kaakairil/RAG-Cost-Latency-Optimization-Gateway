@@ -327,3 +327,20 @@ def test_policy_accepts_boundary():
     assert policy.accepts(0.92) is True
     assert policy.accepts(0.9199) is False
     assert policy.accepts(0.5, threshold=0.4) is True
+
+
+def test_purge_query_deletes_only_that_exact_query_in_namespace():
+    """Eval retries purge their own earlier answer so a retry is not scored as
+    a cache hit; scoped by exact query text + namespace, paraphrases untouched."""
+    from gateway.cache.store_pgvector import CacheStore
+
+    db = FakeSession(FakeResult(rowcount=1))
+    deleted = CacheStore().purge_query("what is x", "eval", db)
+    assert deleted == 1
+    vec_sql, entry_sql = (_compiled(s) for s in db.statements)
+    assert "DELETE FROM vectors" in vec_sql
+    assert "vectors.kind" in vec_sql and "vectors.namespace" in vec_sql
+    assert "vectors.chunk_text" in vec_sql
+    assert "DELETE FROM cache_entries" in entry_sql
+    assert "cache_entries.namespace" in entry_sql and "cache_entries.query" in entry_sql
+    assert db.commit_calls == 1
