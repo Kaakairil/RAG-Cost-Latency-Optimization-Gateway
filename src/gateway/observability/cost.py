@@ -22,6 +22,9 @@ PRICES: dict[str, tuple[float, float]] = {
     "gpt-4o-mini": (0.15, 0.60),
     "gpt-4o": (2.50, 10.00),
     "qwen3:4b": (0.0413, 0.1650),
+    # Non-thinking 4B build (default small model). The 4B price above is
+    # already the qwen3-4b-instruct-2507 list price, so both tags share it.
+    "qwen3:4b-instruct": (0.0413, 0.1650),
     "qwen3:8b": (0.0688, 0.2750),
 }
 
