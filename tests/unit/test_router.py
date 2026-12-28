@@ -9,7 +9,7 @@ from gateway.router.heuristic import COMPLEX_HINTS, decide, is_complex
 
 
 def test_weak_retrieval_routes_to_large():
-    # top_score 0.3 < min_retrieval_score 0.75 -> weak retrieval -> large,
+    # top_score 0.3 < min_retrieval_score 0.45 -> weak retrieval -> large,
     # even for a tiny query (PRD §13.6 first rule).
     assert decide("pricing", 0.3, 1) == "large"
 
