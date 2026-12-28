@@ -1,18 +1,12 @@
-"""Task 7 (fix 1.3): sweep `router_min_retrieval_score`, evidence-gated.
+"""Full-pipeline sweep of `router_min_retrieval_score` (fix 1.3).
 
-Do NOT run this until retrieval top_score can actually clear a threshold.
-Task 1's embedder verdict (docs/cache.md) measured all-minilm / nomic /
-bge-m3 over the golden set and found 57-59 of 60 queries below the 0.75
-floor under every embedder — low top_score is a corpus-space property,
-not an embedder artifact. So the Task 7 fix is *accept 0.75*, not a lower
-default (lowering reproduces the pre-fix 70% fallback / +69% cost).
+For picking the default, prefer `eval/calibrate_router.py`: it replays every
+threshold from one small-model pass plus the baseline arm's large answers,
+because routing inputs are deterministic (temperature 0, fixed seed). That is
+how the default moved 0.75 -> 0.45 on 2026-12-29 (docs/routing.md).
 
-That makes this script the tool for the recorded upgrade path, not a
-thing to run now: migrate `vectors.embedding` to `vector(768)`, re-embed
-the corpus with `nomic-embed-text`, then run this sweep and pick the
-threshold that minimizes cost while holding fallback rate at or below the
-pre-fix baseline. Only that measurement may move `ROUTER_MIN_RETRIEVAL_SCORE`
-in `config.py` / `.env.example`.
+This sweep is the slower, end-to-end check — use it when cache interactions
+or anything non-deterministic matter, since each threshold is a real run.
 
 Each threshold runs the golden set through the real pipeline (retrieve ->
 set the threshold override -> `run_eval._run`, i.e. decide + generate).
