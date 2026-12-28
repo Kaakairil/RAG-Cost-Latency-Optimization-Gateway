@@ -33,7 +33,9 @@ class Settings(BaseSettings):
     # Retrieval & routing
     retrieval_top_k: int = 5
     router_max_tokens_small: int = 40
-    router_min_retrieval_score: float = 0.75
+    # Calibrated 2026-12-29 by eval/calibrate_router.py (docs/routing.md):
+    # small-model quality holds down to here; below it the large model helps.
+    router_min_retrieval_score: float = 0.45
     fallback_confidence_threshold: float = 0.6
 
     # Eval
