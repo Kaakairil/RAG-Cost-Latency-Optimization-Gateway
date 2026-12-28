@@ -33,3 +33,14 @@ close enough.
 After a model answers a question, the gateway stores the question, the answer,
 the embedding, the model name, and a timestamp in one cache row. The row is
 idempotent: the same question embedding does not create a second entry.
+
+## Choosing the threshold
+
+Pick the threshold by measurement, not by feel. A threshold sweep seeds the
+golden questions into a scratch namespace and, for each candidate value, counts
+how many paraphrases hit their own original (useful hits) and how many hit a
+different question (false positives). A false positive is the worst outcome:
+a wrong answer served confidently at zero cost. Keep the threshold inside the
+range where false positives stay at zero, and only lower it while the extra
+hits are worth the risk. The default of 0.92 sits deep inside the false-positive
+free range, so it trades some missed paraphrases for never serving a wrong match.
