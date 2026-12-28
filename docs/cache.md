@@ -43,26 +43,38 @@ Full per-threshold JSON in `eval_results/sweep.json` (regenerate with `python ev
 
 ## What the cache actually catches
 
-The eval set is mostly novel questions, so measured cache hit rate in `eval_results/report.md` is 0.000 baseline / **0.105 optimized** (6 of 57 completed optimized rows). The honest claim:
+The golden set is mostly novel questions plus hand-written paraphrases, so the measured hit rate on the 2026-12-29 run is 0.000 baseline / **0.017 optimized** — one hit. The honest claim:
 
-- **Exact / near-exact repeats:** served from cache (the primary use case; a user re-asking the same or lightly-edited question never pays for a second generation).
-- **Hand-written, meaning-preserving paraphrases:** mostly *not* served at 0.92 with this small embedder — they sit below the threshold. On the post-fix run 6 queries did clear it — q002, q008, q010, q023, q031, q048 — each served at **$0 in ~3.1–3.5 s** (vs a fresh ~24 s generation) with mean judge score 3.7, including q048 (sim 0.9315 vs a cached origin, score 5.0). This is the first golden-set run where the cache fired more than once.
+- **Exact / near-exact repeats:** served from cache — the primary use case; a user re-asking the same or a lightly edited question never pays for a second generation. Live check: a repeated `/ask` returned the cached answer at $0 in 1.9 s vs 17.6 s for the first generation.
+- **Hand-written, meaning-preserving paraphrases:** mostly *not* served at 0.92 with this small embedder — they sit 0.55–0.85 from their origin, below the false-positive-free threshold. The one that clears it is q048 (a paraphrase of q018, similarity 0.93), served at $0 in 1.3 s with judge score 5.0.
 
-Cache TTL default `CACHE_TTL_SECONDS=86400` (24h). To lift hit rate on paraphrase-y traffic, future work is a finer-tuned embedder, a trainable threshold per namespace, or a two-tier lookup (exact-first + semantic).
+**Correction to the 2026-12-26 run**, which reported 6 hits (0.105). Five of them were artifacts. q002, q008, q010 and q023 are original questions, not paraphrases, so the only answer they could hit was their own: those rows had failed on Supabase connect timeouts *after* their answer was cached, and the retry hit it. q031 is a paraphrase of q001, but on the 2026-12-29 run q001 was answered and cached first and q031 did *not* hit — the pair is below 0.92, so the earlier hit was q031's own failed attempt too. `eval/run_eval.py` now purges a query's own exact-text cache entry (`CacheStore.purge_query`) before every optimized attempt, so a retry can no longer score as a hit. Only q048 was ever a genuine paraphrase hit.
 
-## Embedder comparison (fix 1.1) — verdict: keep `all-minilm`
+Cache TTL default `CACHE_TTL_SECONDS=86400` (24h). To lift hit rate on paraphrase-heavy traffic, future work is a finer-tuned embedder, a per-namespace threshold, or a two-tier lookup (exact-first + semantic).
 
-`eval/embedder_compare.py` embeds the 59 eval-namespace corpus chunks and all 60 golden-queries with each candidate embedder (same embedder for corpus and queries), computes the top-1 corpus cosine per query, and reports the distribution over queries.
+## Embedder comparison — verdict: keep `all-minilm`
 
-| embedder | dim | mean | p50 | p10 | below 0.75 (weak retrieval) |
+`eval/embedder_compare.py` embeds the eval-namespace corpus chunks and all 60 golden queries with each candidate embedder (same embedder for corpus and queries) and reports the distribution of top-1 cosine per query:
+
+| embedder | dim | mean | p50 | p10 | below 0.75 |
 |---|---|---|---|---|---|
-| `all-minilm` (prod, 384) | 384 | 0.56 | 0.57 | 0.43 | 57/60 |
+| `all-minilm` (prod) | 384 | 0.56 | 0.57 | 0.43 | 57/60 |
 | `nomic-embed-text` | 768 | 0.72 | 0.74 | 0.61 | 37/60 |
 | `bge-m3` | 1024 | 0.62 | 0.62 | 0.52 | 59/60 |
 
 Full JSON in `eval_results/embedder_compare.json` (regenerate with `python eval/embedder_compare.py`).
 
-**Reading:** `all-minilm` finds nothing over 0.75 for 57/60 queries — retrieval is genuinely weak, but this is not truncation: the corpus chunks are short (max 496 chars / avg 294), well inside the model's window. `nomic-embed-text` lifts the mean 0.56 → 0.72 and its weakest query (0.533) beats `all-minilm`'s weakest (0.209), but still leaves 62% of queries below the router's 0.75 floor. **Decision: keep `all-minilm`.** The one candidate that materially beats it is 768-dim (vs the `vectors.embedding` column's 384), so switching needs a migration + re-embed of the corpus — out of scope for the MVP fix. The honest state is: low top_score is a corpus-space property (query phrasing and chunk text share little surface), not an embedder artifact, and the router threshold stays at 0.75. Upgrade path: migrate `vectors.embedding` to `vector(768)` and re-embed the corpus with `nomic-embed-text`, then re-run this compare and `router_sweep`.
+**Higher cosine is not better retrieval.** Each embedder has its own score scale, so the top-1 score says nothing about whether the *right* chunk came back. Measured directly (2026-12-29, 67 chunks after the corpus additions): each golden question's gold chunk is the chunk with the highest IDF-weighted word overlap with its reference answer — a label independent of any embedder — and recall is how often that chunk is in the top k:
+
+| retriever | recall@1 | @3 | **@5** (what generation sees) | @8 | MRR |
+|---|---|---|---|---|---|
+| `all-minilm` (prod) | 0.42 | 0.70 | **0.87** | 0.88 | 0.592 |
+| `nomic-embed-text` (with `search_query:`/`search_document:` prefixes) | 0.53 | 0.70 | 0.82 | 0.88 | 0.653 |
+| `bge-m3` | 0.53 | 0.75 | 0.77 | 0.90 | 0.662 |
+| hybrid: BM25 + `all-minilm`, reciprocal rank fusion | 0.50 | 0.75 | 0.85 | 0.87 | 0.642 |
+| BM25 only | 0.45 | 0.65 | 0.72 | 0.82 | — |
+
+**Decision: keep `all-minilm`.** At k=5 — the context the generator actually receives — it has the best recall of every option tried. The bigger embedders rank the gold chunk first more often but drop it from the top 5 more often, and switching would also need a `vector(768)` migration and a re-embed. Hybrid search does not pay for its complexity here. The router consumes `top_score` on this embedder's scale, which is why its threshold is calibrated from measured quality (`docs/routing.md`), not from an absolute cosine value.
 
 ## Layout / storage
 
