@@ -37,6 +37,8 @@ from pathlib import Path
 
 from eval.judge import judge_answer
 from eval.render_report import render_report
+
+from gateway.api.routes_ask import ask as routes_ask
 from gateway.cache.policy import CachePolicy
 from gateway.cache.store_pgvector import CacheStore
 from gateway.config import settings
@@ -45,7 +47,6 @@ from gateway.db.session import SessionLocal
 from gateway.llm.ollama_client import OllamaClient
 from gateway.observability.cost import compute_cost
 from gateway.rag.pipeline import ask as pipeline_ask
-from gateway.api.routes_ask import ask as routes_ask
 
 ROOT = Path(__file__).resolve().parent.parent
 RESULTS_DIR = ROOT / "eval_results"
@@ -125,12 +126,10 @@ def _run(rows, label: str, llm, subset: int | None, done: dict, fresh: bool) -> 
                 fell_back = meta["fallback"]
                 input_tokens = meta.get("input_tokens", 0)
                 output_tokens = meta.get("output_tokens", 0)
-            failures = 0
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
         except Exception as exc:
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             print(f"  {row['id']}: FAILED in {elapsed_ms/1000:.1f}s: {exc!r}")
-            failures = 1
             answer = "<no answer>"
             price = 0.0
             route = "failed"
@@ -264,7 +263,8 @@ def _record_run(label: str, result: dict, db) -> None:
             total_output_tokens=result["output_tokens"],
             total_cost_usd=result["cost"],
             p50_latency_ms=result["p50"],
-            router_decisions=result["route_counts"] if label == "optimized" else None,            fallback_applied_count=round(result["fallback_rate"] * result["n"]),
+            router_decisions=result["route_counts"] if label == "optimized" else None,
+            fallback_applied_count=round(result["fallback_rate"] * result["n"]),
         )
     )
     db.commit()
