@@ -2,7 +2,13 @@
 
 from gateway.llm.base import LLMClient, LLMOutput
 
-INSTRUCTION = "Answer the question using ONLY the context."
+# "I don't know" is deliberate: the fallback gate (router/fallback.py) scores
+# that phrase as a weak answer, so an out-of-context refusal from the small
+# model escalates to the large model instead of being served as-is.
+INSTRUCTION = (
+    "Answer the question using ONLY the context. Answer directly and concisely. "
+    "If the context does not contain the answer, reply exactly: I don't know."
+)
 
 
 def build_context(chunks: list[str]) -> str:
