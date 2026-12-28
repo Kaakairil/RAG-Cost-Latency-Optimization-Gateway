@@ -9,6 +9,8 @@ without SUPABASE_DB_URL, so every test sets it (or a fake) before the
 module-level import happens.
 """
 
+import pytest
+
 
 def _import(monkeypatch):
     monkeypatch.setenv("SUPABASE_DB_URL", "postgresql://u:p@h:5432/db")
@@ -122,6 +124,40 @@ def test_low_confidence_falls_back_to_large(monkeypatch):
     assert result["meta"]["model"] == routes.settings.llm_large_model
     assert len(calls) == 2
     assert calls[1] == routes.settings.llm_large_model
+
+
+def test_fallback_cost_includes_discarded_small_pass(monkeypatch):
+    """A fallback pays for both generations: the small pass's tokens were
+    spent even though its answer is discarded, so cost_usd must include them."""
+    ask, LLMOutput, MockClient = _import(monkeypatch)
+    from gateway.observability.cost import compute_cost
+
+    db = _fake_db()
+    store = _fake_cache(misses=1)
+    small_out = LLMOutput(text="not sure", input_tokens=500, output_tokens=200)
+    large_out = LLMOutput(
+        text="latency comes from slow retrieval", input_tokens=700, output_tokens=110
+    )
+    responses = [small_out, large_out]
+
+    class Client:
+        def generate(self, prompt, context, model, temperature=0.0, seed=42, top_p=0.9, top_k=40):
+            return responses.pop(0)
+
+    import gateway.api.routes_ask as routes
+
+    monkeypatch.setattr(routes, "CacheStore", lambda policy=None: store)
+    monkeypatch.setattr(routes, "retrieve", lambda qv, db, k=5, ns="default": (["chunk"], 0.8))
+    monkeypatch.setattr(routes, "embed", lambda text: [0.0] * 384)
+
+    result = ask("what makes latency high", Client(), db)
+
+    expected = compute_cost(routes.settings.llm_small_model, 500, 200) + compute_cost(
+        routes.settings.llm_large_model, 700, 110
+    )
+    assert result["meta"]["fallback"] is True
+    assert result["meta"]["cost_usd"] == pytest.approx(expected)
+    assert db.added[0].cost_usd == pytest.approx(expected)
 
 
 def test_cache_hit_returns_cached_answer_zero_cost(monkeypatch):
