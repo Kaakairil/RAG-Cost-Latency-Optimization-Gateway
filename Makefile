@@ -8,7 +8,7 @@ logs:
 	docker compose logs -f
 
 lint:
-	ruff check src tests
+	ruff check src tests eval ingest dashboard
 
 test:
 	pytest -m "not integration"
