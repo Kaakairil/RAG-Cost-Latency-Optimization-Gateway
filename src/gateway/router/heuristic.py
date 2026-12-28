@@ -42,7 +42,7 @@ def decide(
     top_score: float,
     token_estimate: int,
     *,
-    min_retrieval_score: float = 0.75,
+    min_retrieval_score: float = 0.45,
     max_tokens_small: int = 40,
 ) -> str:
     """Route to 'large' per PRD §13.6 order (weak first, then long, then
