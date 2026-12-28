@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     # Ollama
     ollama_url: str = "http://ollama:11434"
     embed_model: str = "all-minilm"
-    llm_small_model: str = "qwen3:4b"
+    llm_small_model: str = "qwen3:4b-instruct"
     llm_large_model: str = "qwen3:8b"
 
     # Semantic cache
