@@ -10,3 +10,4 @@ eval_results/*.part
 .ruff_cache/
 .ollama/
 .claude/
+eval_results/archive-*/
