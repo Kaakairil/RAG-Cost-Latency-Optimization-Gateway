@@ -180,6 +180,26 @@ class CacheStore:
         db.commit()
         return result.rowcount
 
+    def purge_query(self, query: str, ns: str, db: Session) -> int:
+        """Delete the cache entries stored for this exact query text in `ns`.
+
+        Used by the eval harness before re-attempting a query, so an answer a
+        failed earlier attempt already cached is not counted as a cache hit.
+        Paraphrases (different text) are untouched.
+        """
+        result = db.execute(
+            delete(Vector).where(
+                Vector.kind == CachePolicy.CACHE_KIND,
+                Vector.namespace == ns,
+                Vector.chunk_text == query,
+            )
+        )
+        db.execute(
+            delete(CacheEntry).where(CacheEntry.namespace == ns, CacheEntry.query == query)
+        )
+        db.commit()
+        return result.rowcount
+
     def count_kind(self, kind: str, db: Session) -> int:
         """Count `vectors` rows of `kind`."""
         count = db.execute(
