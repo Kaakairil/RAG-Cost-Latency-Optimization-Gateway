@@ -90,6 +90,10 @@ def _answer_once(row: dict, label: str, llm, ns: str) -> dict:
                 "input_tokens": res.output.input_tokens,
                 "output_tokens": res.output.output_tokens,
             }
+        # Golden queries are unique, so any cache entry with this exact text was
+        # written by an earlier (failed) attempt of this same row: drop it, or
+        # the retry would be scored as a cache hit on its own answer.
+        CacheStore().purge_query(row["query"], ns, db)
         out = routes_ask(row["query"], llm, db, namespace=ns, user_id="eval")
         meta = out["meta"]
         return {
