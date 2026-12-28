@@ -19,7 +19,7 @@ The fixed golden-set numbers below are the novel-question workload only — chea
 
 ## G1/G2 not met on this run, G3 a wash — but the routing + cache mechanisms now fire
 
-Post-fix re-run (2026-12-26, after Tasks 0–9 applied). Baseline n=58, optimized n=57; 2–3 rows per arm failed (long 8b CPU generations exceeding the fix 2.8 60 s client timeout — q017/051 — plus a handful of Supabase connect timeouts during a flaky window, resumed to completion). Failed rows excluded from both arms.
+Post-fix re-run (2026-12-26, after Tasks 0–9 applied). Baseline n=58, optimized n=57. Failed rows: baseline q017/q051 (8b CPU generations exceeding the fix 2.8 60 s client timeout); optimized q051 (same cap) plus q001/q021 (Supabase connect timeouts during a flaky window — the run was resumed to completion). Failed rows excluded from both arms.
 
 | | Baseline | Optimized | Delta |
 |---|---|---|---|
@@ -31,7 +31,7 @@ Post-fix re-run (2026-12-26, after Tasks 0–9 applied). Baseline n=58, optimize
 | Route split (optimized) | — | large 49 / cache 6 / small 2 | cost_breakdown: cache $0, small $0.00018, large $0.00225 |
 
 - **G1 (cost) / G2 (p95 ≥30%) still not met on this set, and the miss is *inherent to the eval set*, not the code.** The golden set is mostly novel, weakly-grounded questions: measured retrieval top-scores average 0.28 and fall below `ROUTER_MIN_RETRIEVAL_SCORE` (0.75) for ~59/60 queries, so PRD §13.6 step 1 (weak retrieval → large) correctly routes almost everything to 8b. But unlike the 12-19 run, the two cheap mechanisms now demonstrably engage where the set gives them a chance: **2 small-model answers** (q018, q033 — both **score 5.0**) and **6 cache hits** (served at $0, ~3 s each vs a fresh ~24 s generation). That is what produces the −5.8% cost / −4.9% p95 deltas.
-- **Fix 2.8 ceiling is now measurable.** The shared 60 s httpx client timeout (replacing per-call 240 s) kills the two longest 8b CPU generations on this laptop (q017, q051), which previously completed at ~61–65 s. On this hardware the large model's ceiling is 60 s; a hosted/GPU model or a longer cap for the large route would clear it. This is a deliberate, documented trade of fix 2.8 (bounded client vs long generations).
+- **Fix 2.8 ceiling is now measurable.** The shared 60 s httpx client timeout (replacing per-call 240 s) kills the longest 8b CPU generations on this laptop — q051 in both arms, q017 in baseline (it finished at 55.5 s in the optimized arm, just under the cap). On this hardware the large model's ceiling is 60 s; a hosted/GPU model or a longer cap for the large route would clear it. This is a deliberate, documented trade of fix 2.8 (bounded client vs long generations).
 - Solving for the intended 30%/40% goals still needs traffic where the router *can* fire more: cache-hit repeat queries, or a corpus/embedder whose grounding is confident enough (`top_score ≥ 0.75`) to route short simple questions to 4b. On CPU that second path is ~20 s for 4b, still slower than the 3 s cache path but cheaper than 8b.
 - **Contrast with the pre-fix run (2026-12-17)**: the old router order (complex-hint first, confident-retrieval→small) let weak-retrieval *and* long queries go to 4b, produced a 70% fallback rate, and the optimized arm cost **+69%** / p95 **+137%**. Those numbers were the bug being fixed (13.6/13.7 restore), not the architecture's steady state.
 
