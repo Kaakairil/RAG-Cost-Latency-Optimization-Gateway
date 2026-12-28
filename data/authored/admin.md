@@ -30,3 +30,10 @@ invalidating never requires manual re-seeding of answers.
 The admin surface performs destructive work, so it is kept separate from the
 ask and metrics surfaces and its operation is explicit. A full namespace
 invalidation is intentional and auditable through the recorded row count.
+
+## Admin token
+
+The invalidate endpoint requires a shared secret. The caller sends it in the
+X-Admin-Token header, and it must match the ADMIN_TOKEN setting. A missing or
+wrong token is rejected with 401, and if no token is configured at all the
+endpoint refuses with 503 rather than running unprotected.
