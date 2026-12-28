@@ -68,7 +68,7 @@ def test_complex_hint_matches_whole_words_only():
     """
     from gateway.router.heuristic import decide
 
-    # top_score 0.8 >= 0.75, 5 tokens <= 40, and "but why is the sky blue"
+    # top_score 0.8 >= 0.45, 5 tokens <= 40, and "but why is the sky blue"
     # contains the standalone hint "why" -> large.
     assert decide("but why is the sky blue", 0.8, 5) == "large"
     # Same length/score but no standalone hint -> small.
