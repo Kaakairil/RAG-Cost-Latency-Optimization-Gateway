@@ -33,10 +33,12 @@ Key design decisions:
 
 - **RLS is intentionally off** (service-role access only; MVP — migration 0001 comment). The gateway does all DB work with the service-role key; there are no per-user policies.
 - The two `vectors` indexes were hand-tuned (HNSW over IVFFlat) in migration 0002; this is a deliberate small-corpus optimization.
-- The Supabase connection is a periodic source of transient drops ("server closed the connection unexpectedly") on this network; the eval runner and threshold sweep both retry with fresh-per-query sessions + backoff to ride these out.
+- Transient drops ("server closed the connection unexpectedly") are absorbed by `pool_pre_ping`; the eval runner additionally retries a query's DB errors in-process with backoff.
 
 ## Connection notes
 
-- **Pooler + SQLAlchemy:** `SUPABASE_POOL_MODE=transaction` and a `NullPool`/fresh-session-per-query pattern keeps long generation calls from holding pooled connections (Supabase's idle timeout would otherwise reap them mid-generate).
+- **Use the pooler, not the direct host.** `db.<ref>.supabase.co` resolves to an IPv6 address only. On a network whose IPv6 is flaky, that surfaces as connect timeouts, `No route to host` and DNS failures — the source of every "flaky Supabase" eval failure before 2026-12-29 (one baseline run lost 14 of 60 rows). The transaction pooler (`aws-<n>-<region>.pooler.supabase.com:6543`, user `postgres.<ref>`) is IPv4; with it both eval arms ran 60/60 with zero DB failures.
+- **Driver:** the engine pins psycopg 3 (`postgresql://` is rewritten to `postgresql+psycopg://`); the bare scheme would make SQLAlchemy load psycopg2, which is not a dependency.
+- **Pooler + SQLAlchemy:** `SUPABASE_POOL_MODE=transaction` disables server-side prepared statements (`prepare_threshold=None`), the one piece of session state a transaction pooler cannot carry. Connections are pooled client-side with `pool_pre_ping` and `pool_recycle=300` — a deviation from PRD §8.5's `NullPool`, made on measurement: a fresh TLS + auth session to the pooler took ~0.95 s from this machine vs ~0.4 s on a reused connection. Sessions are released before generation (`retrieve` rolls back its read), so long generations do not hold a connection.
 - **`sslmode=require`** is required by the pooler (per spec).
 - **Eval isolation:** dev + eval share this one cloud project, separated by `namespace` (`default` vs `eval`). The eval runner resets only `kind='cache'` in its namespace at run start.
