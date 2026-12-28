@@ -172,15 +172,17 @@ def ask(query: str, llm, db, *, namespace: str | None = None, user_id: str | Non
 
     # 5. fallback (PRD §13.7): weak small-model answer -> re-run on large.
     fell_back = False
+    cost = compute_cost(model, out.input_tokens, out.output_tokens)
     if route == "small" and should_fallback(
         confidence(out.text, top_score), settings.fallback_confidence_threshold
     ):
         model = settings.llm_large_model
         out = generate(llm, query, context, model)
         fell_back = True
+        # The discarded small pass was still paid for: cost is both passes.
+        cost += compute_cost(model, out.input_tokens, out.output_tokens)
     generation_ms = int((time.perf_counter() - t_gen) * 1000)
 
-    cost = compute_cost(model, out.input_tokens, out.output_tokens)
     latency_ms = int((time.perf_counter() - t0) * 1000)
 
     # 6. cache write, then 7. log (spec order: upsert, log).
