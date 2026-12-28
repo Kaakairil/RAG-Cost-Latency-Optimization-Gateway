@@ -10,7 +10,6 @@ Run: `streamlit run dashboard/app.py` (needs the gateway .env for the DB URL).
 
 from __future__ import annotations
 
-import datetime as dt
 from pathlib import Path
 
 import pandas as pd
