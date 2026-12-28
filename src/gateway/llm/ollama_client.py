@@ -5,9 +5,10 @@ import httpx
 from gateway.config import settings
 from gateway.llm.base import LLMError, LLMOutput
 
-# One shared connection pool for the gateway's lifetime; every call gets the
-# same 60s socket timeout (fix 2.8). httpx.Client is thread-safe once created.
-_client = httpx.Client(timeout=60.0)
+# One shared connection pool for the gateway's lifetime (fix 2.8); every call
+# gets the same configurable timeout (LLM_TIMEOUT_S). httpx.Client is
+# thread-safe once created.
+_client = httpx.Client(timeout=settings.llm_timeout_s)
 
 
 def _parse(data: object) -> LLMOutput:
